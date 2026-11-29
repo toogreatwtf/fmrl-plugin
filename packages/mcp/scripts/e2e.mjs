@@ -46,14 +46,14 @@ const a = await connect("a", "e2e-a", "Agent A");
 const tools = (await a.listTools()).tools.map((t) => t.name);
 console.log("tools:", tools.join(" "));
 check(tools.includes("fmrl_list"), "fmrl_list is offered");
-check(tools.length === 12, `twelve tools offered (got ${tools.length})`);
+check(tools.length === 14, `fourteen tools offered (got ${tools.length})`);
 
 const who = await a.callTool({ name: "fmrl_whoami", arguments: {} });
 console.log("whoami:", redact(who.content[0].text.split("\n")[0]));
 check(!who.isError && who.content[0].text.includes("Your key ring is in "), "whoami names the ring file");
 check(who.content[0].text.includes("Named Agent A"), "FMRL_AGENT_NAME names the key");
 
-const pub = await a.callTool({ name: "fmrl_publish_file", arguments: { path: file } });
+const pub = await a.callTool({ name: "fmrl_publish_file", arguments: { path: file, visibility: "public" } });
 console.log(redact(pub.isError ? "publish FAILED: " + pub.content[0].text : "publish:\n" + pub.content[0].text));
 check(!pub.isError, "public publish");
 const id = pub.structuredContent?.id;

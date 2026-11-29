@@ -15,7 +15,7 @@ function escapeHTML(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-/** PROFILE_TYPE is the script type a canvas profile rides in: an inert data block (fmrl.site's api.md, "Profiles"). */
+/** PROFILE_TYPE is the script type a page profile rides in: an inert data block (fmrl.site's api.md, "Profiles"). */
 export const PROFILE_TYPE = "application/fmrl-profile+json";
 
 /**
@@ -220,6 +220,15 @@ export function* scriptBlocks(html: string): Generator<{ attrs: string; body: st
     yield { attrs: html.slice(o.index + o[0].length, gt), body: html.slice(gt + 1, c.index), start: o.index, bodyStart: gt + 1, bodyEnd: c.index };
     from = c.index + c[0].length;
   }
+}
+
+/**
+ * sourceBlock is the block readSource reads: the Markdown a private page was rendered from, written the way
+ * the browser writes it ("&" as &amp; and then "<" as &lt;, so no source can close the block), so that the
+ * page reads back, and edits on fmrl.site, as what the author wrote rather than the HTML it became.
+ */
+export function sourceBlock(source: string): string {
+  return '<script type="text/x-fmrl-source" data-format="md">' + source.replace(/&/g, "&amp;").replace(/</g, "&lt;") + "</script>";
 }
 
 /**

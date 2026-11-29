@@ -11,15 +11,31 @@ export interface PublishResponse { id: string; url: string; raw_url: string; man
  * only to the key that owns the page. owned is true when the calling key is
  * the page's owner key (always, on a GET /api/v1/docs row).
  */
-export interface DocResponse { id: string; url: string; status: string; format: string; size: number; expires_at: string | null; pinned: boolean; cid?: string; rev?: number; private?: boolean; sealed?: string; owned?: boolean }
+/** ring, beside sealed, names the ring the record opens under: this key's prefix, or the id of a ring its person lent it (GET /me/lent). */
+export interface DocResponse { id: string; url: string; status: string; format: string; size: number; expires_at: string | null; pinned: boolean; cid?: string; rev?: number; private?: boolean; sealed?: string; owned?: boolean; ring?: string }
 /** DocsResponse is GET /api/v1/docs: this key's pages, newest first, 50 at most, removed and expired left out. */
 export interface DocsResponse { docs: DocResponse[] }
 export interface AccountVault { pub: string; fingerprint: string }
 export interface RingBoxInput { prefix: string; box: string }
 
 /** Transitional fields stay distinct: linked_at/link_url describe the legacy browser flow.
- * attached_at is when the agent attached to its person, or null. attach_url is optional on GET /me and absent on PATCH. */
-export interface MeResponse { prefix: string; created_at: string; label?: string; quota: { publishes: { used: number; limit: number; resets_at: string } }; attached_at?: string | null; linked_at?: string | null; link_url?: string; rotated_at?: string; attach_url?: string; account_vault?: AccountVault | null }
+ * attached_at is when the agent attached to its person, or null. attach_url is optional on GET /me and absent on PATCH.
+ * attached_via (account or browser) says where an attached agent's canvases show; canvases_url opens them. A server
+ * older than both sends neither. machine is the machine the agent runs on, once it has said (markymd #358). */
+/** AttachResponse is POST /me/attach: a link, its expiry, the code the page shows beside it and the machine it names. A server from before markymd #355 answers url and expires_at only. */
+/** LendLink is a one-time link, good for ten minutes, that asks the person this key's agent is attached to for their private pages. */
+export interface LendLink { url: string; expires_at: string }
+/** LendState is where the agent's lend link stands; lent is whether the person has lent to it since its current attachment, whatever the link's state. */
+export interface LendState { status: "none" | "pending" | "lent" | "declined" | "expired"; lent: boolean }
+/** LentRing is one ring the person lent: its id, and the ring sealed under this key's own ring as a record {k: ring, t: ring id}. */
+export interface LentRing { ring: string; box: string }
+export interface AttachResponse { url: string; expires_at: string; code?: string; machine?: string }
+export interface MeResponse { prefix: string; created_at: string; label?: string; quota: { publishes: { used: number; limit: number; resets_at: string } }; attached_at?: string | null; attached_via?: "account" | "browser"; canvases_url?: string; machine?: string; linked_at?: string | null; link_url?: string; rotated_at?: string; attach_url?: string; account_vault?: AccountVault | null }
+
+/** canvasesUrl is where me's person sees its canvases: the server's link, else the drawer on viewerBase. */
+export function canvasesUrl(me: Pick<MeResponse, "canvases_url">, viewerBase: string): string {
+  return me.canvases_url || `${viewerBase}/?canvases`;
+}
 /** RedeemResponse is POST /api/v1/keys/redeem: the key a key code carries, given once. */
 export interface RedeemResponse { key: string; prefix: string }
 /** RotateResponse is POST /api/v1/me/rotate: the calling key's new secret, given once, under the same prefix. */
@@ -36,7 +52,20 @@ export interface UpdateResponse { id: string; url: string; rev: number; expires_
 /** WatchResponse is what watching, unwatching's sibling PUT, and marking an inbox item seen all answer with. */
 export interface WatchResponse { id: string; url: string; private: boolean; rev: number; seen_rev: number }
 /** InboxItem is one page with unread revisions: only revisions made by a key other than the watcher's own. */
-export interface InboxItem { id: string; url: string; private: boolean; status: string; rev: number; seen_rev: number; revisions: { rev: number; at: string; editor: Editor }[] }
+/** InboxItem is one page with unread revisions or, on a page this key may edit, unread comments by others (new_comments, 0 or absent from a server before comments woke agents). */
+export interface InboxItem { id: string; url: string; private: boolean; status: string; rev: number; seen_rev: number; revisions: { rev: number; at: string; editor: Editor }[]; new_comments?: number; comments_at?: string }
+/** NoteReply is one reply in a comment thread. On a private page body is empty and payload holds it sealed. */
+export interface NoteReply { id: string; body: string; payload?: string; name: string; agent: boolean; mine: boolean }
+/** NoteThread is one comment thread as GET /docs/{id}/notes lists it. On a private page status is "sealed", quote, heading and body are empty, and payload holds the words and place sealed. */
+export interface NoteThread { id: string; quote: string; heading: string; status: "on_text" | "outdated" | "page" | "sealed"; rev: number; body: string; payload?: string; name: string; agent: boolean; mine: boolean; resolved: boolean; replies: NoteReply[] }
+/** NotesResponse is GET /docs/{id}/notes. */
+export interface NotesResponse { id: string; url: string; rev: number; private?: boolean; threads: NoteThread[] }
+/** NoteRequest is POST /docs/{id}/notes: a thread on words of a public page (quote, body), a reply (thread, body), or on a private page the same sealed (payload, with base_rev for a thread). */
+export interface NoteRequest { thread?: string; quote?: string; prefix?: string; suffix?: string; occurrence?: number; body?: string; payload?: string; base_rev?: number }
+/** NoteResponse is what POST /docs/{id}/notes answers: a new thread's id, quote, heading and rev, or a reply's id and thread. */
+export interface NoteResponse { id: string; url: string; thread?: string; quote?: string; heading?: string; rev?: number; watching: boolean }
+/** ResolveResponse is POST /docs/{id}/notes/{thread}/resolve. */
+export interface ResolveResponse { thread: string; url: string; resolved: boolean }
 
 /** LastCall is what the client remembers of its most recent request, for fmrl_status: never a body, a key or a page id (ids in paths are blanked). status 0 is no answer at all, and code says why. */
 export interface LastCall { method: string; path: string; status: number; code?: string; ms: number; at: number }
@@ -72,7 +101,7 @@ export class FmrlApi {
   // them only in this process, scoped to this API origin and credential. Never
   // persist them, replace them remotely, or renew their one-hour lifetime on reads.
   private readonly attachHints = new Map<string, { url: string; expires: number }>();
-  noteAttachment(key: string, response: { attached_at?: unknown; attach_url?: unknown }, receivedAt = Date.now()): void {
+  noteAttachment(key: string, response: { attached_at?: unknown; attach_url?: unknown }, receivedAt = Date.now(), lifetimeMs = 3600000): void {
     if (typeof response.attached_at === "string" && response.attached_at) {
       this.attachHints.delete(key);
       return;
@@ -83,7 +112,7 @@ export class FmrlApi {
     try { url = new URL(response.attach_url); } catch { return; }
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.hash) return;
     if (this.attachHints.get(key)?.url === response.attach_url) return;
-    this.attachHints.set(key, {url: response.attach_url, expires: receivedAt + 3600000});
+    this.attachHints.set(key, {url: response.attach_url, expires: receivedAt + lifetimeMs});
   }
   attachmentHint(key: string): string | undefined {
     const hint = this.attachHints.get(key);
@@ -134,8 +163,35 @@ export class FmrlApi {
       return me;
     });
   }
+  /** attach asks for a ten-minute link that attaches key's agent to a person, naming the machine it runs on (markymd #355). The new link ends any earlier unspent one, so it replaces the courtesy hint, for its own lifetime. */
+  attach(key: string, machine?: string): Promise<AttachResponse> {
+    const started = Date.now();
+    return this.call<AttachResponse>("POST", "/me/attach", key, machine ? { machine } : undefined).then(a => {
+      if (a && typeof a === "object" && typeof a.url === "string") {
+        const lifetime = typeof a.expires_at === "string" ? Date.parse(a.expires_at) - started : NaN;
+        this.noteAttachment(key, { attached_at: null, attach_url: a.url }, started, Number.isFinite(lifetime) && lifetime > 0 ? Math.min(lifetime, 3600000) : 600000);
+      }
+      return a;
+    });
+  }
+  /** setMachine names the machine an attached agent runs on (markymd #358), so its person's account can tell two agents of one name apart. 409 not_attached for an agent attached to no one; a server from before #358 answers 404. */
+  setMachine(key: string, machine: string): Promise<{ machine: string }> {
+    return this.call<{ machine: string }>("PUT", "/me/machine", key, { machine });
+  }
   putRings(key: string, boxes: RingBoxInput[], fingerprint?: string): Promise<{ stored: number }> {
     return this.call<{ stored: number }>("PUT", "/me/rings", key, { boxes, ...(fingerprint === undefined ? {} : { fingerprint }) });
+  }
+  /** lend mints the agent's lend link, replacing its earlier one: 409 no_vault, ring_missing or rings_incomplete when the person's account can't take it yet, 403 not_claimed for an agent attached to no account. */
+  lend(key: string): Promise<LendLink> {
+    return this.call<LendLink>("POST", "/me/lend", key);
+  }
+  /** lendState is the agent's lend link's state, to wait on. */
+  lendState(key: string): Promise<LendState> {
+    return this.call<LendState>("GET", "/me/lend", key);
+  }
+  /** lent lists the rings the agent's person lent it, each sealed under the agent's own ring. */
+  lent(key: string): Promise<{ rings: LentRing[] }> {
+    return this.call<{ rings: LentRing[] }>("GET", "/me/lent", key);
   }
   setLabel(key: string, label: string): Promise<MeResponse> {
     return this.call<MeResponse>("PATCH", "/me", key, { label });
@@ -158,7 +214,7 @@ export class FmrlApi {
   update(
     key: string,
     id: string,
-    body: { content: string; format?: "html" | "md"; title?: string; encrypted?: boolean; base_rev?: number },
+    body: { content: string; format?: "html" | "md"; title?: string; encrypted?: boolean; base_rev?: number; sealed?: string; change_privacy?: boolean },
     manageToken?: string,
   ): Promise<UpdateResponse> {
     const payload: Record<string, unknown> = { content: body.content };
@@ -166,6 +222,9 @@ export class FmrlApi {
     if (body.title !== undefined) payload.title = body.title;
     if (body.encrypted !== undefined) payload.encrypted = body.encrypted;
     if (body.base_rev !== undefined) payload.base_rev = body.base_rev;
+    // The owner's change of who can read the page: encrypted is the privacy it changes to (markymd #346).
+    if (body.change_privacy === true) payload.change_privacy = true;
+    if (body.sealed !== undefined) payload.sealed = body.sealed;
     const extraHeaders = manageToken !== undefined ? { "Fmrl-Manage-Token": manageToken } : undefined;
     return this.call<UpdateResponse>("PUT", `/docs/${encodeURIComponent(id)}`, key, payload, extraHeaders);
   }
@@ -178,6 +237,16 @@ export class FmrlApi {
   }
   inbox(key: string, opts?: CallOptions): Promise<{ items: InboxItem[] }> {
     return this.call<{ items: InboxItem[] }>("GET", "/inbox", key, undefined, undefined, opts);
+  }
+  /** notes lists a page's comment threads, open ones only unless includeResolved, and marks them read for this key. */
+  notes(key: string, id: string, includeResolved = false): Promise<NotesResponse> {
+    return this.call<NotesResponse>("GET", `/docs/${encodeURIComponent(id)}/notes${includeResolved ? "?include_resolved=true" : ""}`, key);
+  }
+  addNote(key: string, id: string, body: NoteRequest): Promise<NoteResponse> {
+    return this.call<NoteResponse>("POST", `/docs/${encodeURIComponent(id)}/notes`, key, body);
+  }
+  resolveNote(key: string, id: string, thread: string, resolved: boolean): Promise<ResolveResponse> {
+    return this.call<ResolveResponse>("POST", `/docs/${encodeURIComponent(id)}/notes/${encodeURIComponent(thread)}/resolve`, key, resolved ? undefined : { resolved: false });
   }
   inboxSeen(key: string, id: string, rev: number): Promise<WatchResponse> {
     return this.call<WatchResponse>("POST", "/inbox/seen", key, { id, rev });

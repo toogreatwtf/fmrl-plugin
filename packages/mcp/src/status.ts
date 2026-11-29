@@ -95,8 +95,8 @@ export async function newestCachedPlugin(root: string, installed: string): Promi
   return best?.name;
 }
 
-const SURFACE_NAME: Record<PluginSurface, string | undefined> = { "claude-cli": "Claude Code CLI", "claude-desktop": "the Claude desktop app", codex: "Codex", unknown: undefined };
-const restart = (surface: PluginSurface) => (surface === "codex" ? "restart Codex" : surface === "unknown" ? "restart the client that started it" : "restart Claude Code");
+const SURFACE_NAME: Record<PluginSurface, string | undefined> = { "claude-cli": "Claude Code CLI", "claude-desktop": "the Claude desktop app", codex: "Codex", cursor: "Cursor", unknown: undefined };
+const restart = (surface: PluginSurface) => (surface === "codex" ? "restart Codex" : surface === "cursor" ? "restart Cursor" : surface === "unknown" ? "restart the client that started it" : "restart Claude Code");
 const plural = (n: number, noun: string) => (n === 1 ? `1 ${noun}` : `${n} ${noun}s`);
 
 function serverLine(s: StatusSnapshot): string {
@@ -105,10 +105,15 @@ function serverLine(s: StatusSnapshot): string {
   return `fmrl-mcp ${s.server}, up ${upFor(s.upMs)}, launched by ${by}${where ? ` (${where})` : ""}.`;
 }
 
+/** newerCachedLine says a newer plugin is installed than the one this session started on, and how to load it. Shared by /fmrl:status and fmrl_whoami. */
+export function newerCachedLine(newer: string, installed: string, surface: PluginSurface): string {
+  return `Plugin ${newer} is already installed, but this session started on ${installed}: ${restart(surface)} to load it.`;
+}
+
 function pluginLine(s: StatusSnapshot): string {
   const line = s.pluginLine ?? (s.pluginRoot ? `Plugin: manifest unreadable under ${s.pluginRoot}.` : NO_PLUGIN_LINE);
-  if (!s.newerCached) return line;
-  return `${line} Plugin ${s.newerCached} is already installed, but this session started on ${s.installed}: ${restart(s.surface)} to load it.`;
+  if (!s.newerCached || !s.installed) return line;
+  return `${line} ${newerCachedLine(s.newerCached, s.installed, s.surface)}`;
 }
 
 function keyLine(s: StatusSnapshot): string {
@@ -142,8 +147,10 @@ function apiLine(s: StatusSnapshot, a: ApiCheck): string {
       return `${site}: reachable, ${a.ms} ms, but it refused key ${s.key ? `${s.key.prefix}…` : "this key"} (${a.code}); nothing was replaced. fmrl_whoami says how to get a new one.`;
     case "ok": {
       const q = a.me.quota.publishes;
+      const where = a.me.attached_via === "account" ? " to your fmrl account" : a.me.attached_via === "browser" ? " to one browser, no account" : "";
+      const canvases = a.me.canvases_url || `${s.baseUrl}/?canvases`;
       const linked = a.me.attached_at !== undefined
-        ? a.me.attached_at ? `Agent attached on ${a.me.attached_at}.` : "Agent not attached."
+        ? a.me.attached_at ? `Agent attached${where} on ${a.me.attached_at}; pages at ${canvases} (tag ${a.me.prefix}).` : "Agent not attached, so its pages don't show on fmrl.site; fmrl_whoami says how to attach it."
         : a.me.linked_at !== undefined
           ? a.me.linked_at ? `Browser linked on ${a.me.linked_at}.` : "Browser not linked."
           : "Identity attachment status not reported.";

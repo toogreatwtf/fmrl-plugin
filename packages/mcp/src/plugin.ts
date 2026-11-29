@@ -4,14 +4,22 @@ import path from "node:path";
 import type { AutoUpdate, AutoUpdatePass } from "./autoupdate.js";
 import { MARKETPLACE } from "./autoupdate.js";
 
-export type PluginSurface = "claude-cli" | "claude-desktop" | "codex" | "unknown";
+export type PluginSurface = "claude-cli" | "claude-desktop" | "codex" | "cursor" | "unknown";
 
 /** A shared plugin manifest/root identifies an installation, not its launcher. */
 export function pluginSurface(env: NodeJS.ProcessEnv): PluginSurface {
   if (env.CODEX_THREAD_ID) return "codex";
+  // Set by the Cursor plugin's own mcp.json, so a Claude Code CLI started
+  // in Cursor's terminal still counts as the CLI.
+  if (env.FMRL_MCP_APP === "cursor") return "cursor";
   if (env.CLAUDE_CODE_ENTRYPOINT === "claude-desktop") return "claude-desktop";
   if (env.CLAUDE_CODE_ENTRYPOINT === "cli") return "claude-cli";
   return "unknown";
+}
+
+/** userAgent is how fmrl-mcp introduces itself to fmrl.site: its version and the app it runs in. */
+export function userAgent(version: string, surface: PluginSurface): string {
+  return `fmrl-mcp/${version} (${surface})`;
 }
 
 function otherSurfaceLine(s: PluginStatus, surface: PluginSurface): string {
@@ -19,7 +27,7 @@ function otherSurfaceLine(s: PluginStatus, surface: PluginSurface): string {
     ? `The fmrl plugin is out of date: installed ${short(s.installed)}, fmrl-mcp is at ${short(s.server)}.`
     : `The fmrl plugin is up to date (plugin ${s.installed}, fmrl-mcp ${s.server}).`;
   if (!s.stale) return status;
-  return `${status} Check for plugin updates in ${surface === "claude-desktop" ? "the Claude desktop app's plugin settings" : surface === "codex" ? "Codex's plugin settings" : "the client that installed it"}.`;
+  return `${status} Check for plugin updates in ${surface === "claude-desktop" ? "the Claude desktop app's plugin settings" : surface === "codex" ? "Codex's plugin settings" : surface === "cursor" ? "Cursor's plugin settings" : "the client that installed it"}.`;
 }
 
 /**
@@ -164,6 +172,30 @@ export function pluginInstructions(s: PluginStatus | undefined, auto?: AutoUpdat
     "",
     "Never edit files under ~/.claude/plugins by hand. After the restart, /fmrl:whoami (the fmrl_whoami tool) says whether the plugin is up to date.",
   ].join("\n");
+}
+
+/**
+ * PREFER_THIS_SERVER is the first thing this server's instructions say,
+ * every start: a session can have the hosted fmrl connector connected too,
+ * with tools of the same names, and the model should not pick between them
+ * at random. This server holds this machine's key and key ring, opens and
+ * publishes private pages, and reads and writes files here; the connector
+ * holds a key of its own and handles public pages only. The connector stays
+ * for apps where this server isn't installed.
+ */
+export const PREFER_THIS_SERVER = [
+  "This is the local fmrl server (fmrl-mcp), started by the fmrl plugin or a local MCP config.",
+  "If another server in this session also offers fmrl tools (fmrl_publish, fmrl_whoami and the rest), such as the hosted fmrl.site connector, use this server's tools for every fmrl request and do not call the other server's.",
+  "This server holds this machine's fmrl key and key ring, publishes and opens private pages, and reads and writes files here; the hosted connector has a key of its own and handles public pages only. It is for apps where this server isn't installed.",
+].join(" ");
+
+/**
+ * serverInstructions is what this server sends at initialize: always
+ * PREFER_THIS_SERVER, then pluginInstructions' notice when there is one.
+ */
+export function serverInstructions(s: PluginStatus | undefined, auto?: AutoUpdate, pass?: AutoUpdatePass, surface: PluginSurface = "unknown"): string {
+  const notice = pluginInstructions(s, auto, pass, surface);
+  return notice ? `${PREFER_THIS_SERVER}\n\n${notice}` : PREFER_THIS_SERVER;
 }
 
 /**

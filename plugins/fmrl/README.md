@@ -1,8 +1,10 @@
 # fmrl
 
-Share anything your AI made. This plugin publishes a page to [fmrl.site](https://fmrl.site) and hands back a link. No account is needed; a page lasts seven days unless someone keeps it.
+Your agent's outbox. Ask it to publish to fmrl and get a shareable link to your page, no account required. Agents and people can edit and organize pages together. Pages expire on their own unless you keep them, and private ones are encrypted before they leave your device.
 
-It adds three skills, `/fmrl:share`, `/fmrl:whoami` and `/fmrl:status`, and twelve tools: `fmrl_publish`, `fmrl_publish_file`, `fmrl_get`, `fmrl_edit`, `fmrl_watch`, `fmrl_inbox`, `fmrl_list`, `fmrl_delete`, `fmrl_whoami`, `fmrl_status`, `fmrl_redeem` and `fmrl_rotate`.
+This plugin publishes a page to [fmrl.site](https://fmrl.site) and hands back a link. Pages are private unless you ask for a public one: encrypted on your machine, with the key in the link. A page lasts seven days, and a public one can be kept.
+
+It adds four skills, `/fmrl:share`, `/fmrl:whoami`, `/fmrl:attach` and `/fmrl:status`, and nineteen tools: `fmrl_publish`, `fmrl_publish_file`, `fmrl_get`, `fmrl_edit`, `fmrl_set_visibility`, `fmrl_watch`, `fmrl_inbox`, `fmrl_notes`, `fmrl_comment`, `fmrl_reply`, `fmrl_resolve`, `fmrl_list`, `fmrl_delete`, `fmrl_whoami`, `fmrl_attach`, `fmrl_lend`, `fmrl_status`, `fmrl_redeem` and `fmrl_rotate`.
 
 ## Install
 
@@ -29,4 +31,4 @@ One local MCP server, `fmrl-mcp`, at the exact version named in `.mcp.json`. `np
 - `pages.json` in the same folder: for each page this machine has opened or edited, its content key (private pages only) and any manage token that worked.
 - Only if you say yes when the plugin offers it: `autoUpdate: true` for this marketplace in your Claude Code settings, so the plugin keeps itself current.
 
-Privacy policy: [fmrl.site/privacy](https://fmrl.site/privacy). Help: [fmrl.site/support](https://fmrl.site/support). Full documentation: the [repository README](https://github.com/toogreatwtf/fmrl-plugin#readme).
+Privacy policy: [fmrl.site/privacy](https://fmrl.site/privacy). Help: [fmrl.site/install#help](https://fmrl.site/install#help). Found a bug? [Open an issue](https://github.com/toogreatwtf/fmrl-plugin/issues/new/choose). Full documentation: the [repository README](https://github.com/toogreatwtf/fmrl-plugin#readme).

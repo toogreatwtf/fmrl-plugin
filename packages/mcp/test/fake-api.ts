@@ -17,7 +17,17 @@ export interface FakeDoc {
   managers?: Set<string>;
   /** watchers maps a watching key to the revision it last saw. */
   watchers?: Map<string, number>;
+  /** readers are agent keys the page's person is attached to: they see the page in their list and get its sealed record, under ring. */
+  readers?: Set<string>;
+  /** ring is the ring id the server names beside sealed for a reader: the person's ring the record is sealed under. */
+  ring?: string;
+  /** notes are the page's comments as the server stores them: the payload as written (JSON on a public page, sealed on a private one). */
+  notes?: FakeNote[];
+  /** newComments is what the inbox reports as new_comments to a key watching the page, even with no new revision. */
+  newComments?: number;
 }
+/** FakeNote is one stored comment or reply. */
+export interface FakeNote { id: string; thread?: string; payload: string; name: string; agent: boolean; author: string; resolved: boolean; rev: number }
 /** hangingFetch never answers, but honours the request's AbortSignal as fetch does: when the signal fires it rejects with a TimeoutError. A fake that ignored the signal would hide a timeout that works. */
 export const hangingFetch = ((_url: unknown, init?: RequestInit) => new Promise<Response>((_, reject) => {
   init?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" })));
@@ -42,7 +52,15 @@ export interface FakeApi {
   linked: Set<string>;
   /** labels holds each key's name (from mint's label or a later PATCH /me), "" until set. */
   labels: Map<string, string>;
+  /** machines holds each attached key's machine name (PUT /me/machine); GET /me reports it as machine. */
+  machines: Map<string, string>;
+  /** machineStatus, when set, is what PUT /me/machine answers instead (404 plays a server from before markymd #358). */
+  machineStatus?: number;
+  /** inboxStatus, when set, is what GET /inbox answers instead. */
+  inboxStatus?: number;
   quota: number;
+  /** privacyChanges logs each owner's privacy change the fake took, in order. */
+  privacyChanges: Array<{ id: string; to: "public" | "private" }>;
   mintLimit: number;
   /** watchLimit is the per-key cap on pages watched at once; a PUT past it answers 409 watch_limit. */
   watchLimit: number;
@@ -50,6 +68,15 @@ export interface FakeApi {
   revoked: Set<string>;
   /** rotatedAt holds, by prefix, when a key's secret was last replaced; GET /me reports it as rotated_at. */
   rotatedAt: Map<string, string>;
+  /** lends holds each attached key's lend link state (POST and GET /me/lend); lendAnswer plays the person answering it. */
+  lends: Map<string, { status: "pending" | "lent" | "declined" | "expired"; url: string; expires_at: string }>;
+  /** lentRings holds what GET /me/lent serves each key: ring ids and their boxes, sealed under the key's own ring. */
+  lentRings: Map<string, Array<{ ring: string; box: string }>>;
+  /** lendRefusal, when set, is what POST /me/lend answers instead. */
+  lendRefusal?: { status: number; code: string; message?: string };
+  /** noLend plays a server from before lending: every /me/lend and /me/lent route answers 404. */
+  noLend?: boolean;
+  lendAnswer(key: string, status: "lent" | "declined" | "expired"): void;
   /** handoff rotates key as the account page does and returns its key code, grouped in fours; POST /keys/redeem trades it for the new key once. */
   handoff(key: string): string;
   /** prefixOf is a key's prefix as the server reports it: the record's, which a rotation keeps while the secret is minted afresh. */
@@ -111,7 +138,8 @@ function docRow(d: FakeDoc, caller: string): Record<string, unknown> {
     id: d.id, url: `https://fmrl.test/${d.id}`, status: d.status ?? "live", format: d.format, size: d.size, rev: d.rev ?? 1,
     private: d.encrypted === true,
     owned: d.owner === caller,
-    ...(d.sealed && d.owner === caller ? { sealed: d.sealed } : {}),
+    ...(d.sealed && (d.owner === caller || d.readers?.has(caller)) ? { sealed: d.sealed } : {}),
+    ...(d.sealed && d.ring && d.owner !== caller && d.readers?.has(caller) ? { ring: d.ring } : {}),
     expires_at: pinned ? null : "2026-09-15T12:00:00Z",
     pinned,
     ...(pinned ? { cid: "bafytest" } : {}),
@@ -152,7 +180,7 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
     const prefix = api.prefixOf(key);
     if (api.linked.has(key) || (oneLiveAttach && (attachExpiry.get(prefix) ?? 0) > Date.now())) return undefined;
     attachExpiry.set(prefix, Date.now() + 3600000);
-    return `https://fmrl.test/c/${randomBytes(16).toString("base64url")}`;
+    return `${api.baseUrl}/c/${randomBytes(16).toString("base64url")}`;
   };
   /** prefixes maps a rotated secret to its record's prefix; a minted key's prefix is its own first 9 characters. */
   const prefixes = new Map<string, string>();
@@ -161,6 +189,7 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
     keys: new Set(),
     docs: new Map(),
     requests: [],
+    privacyChanges: [],
     publishes: new Map(),
     accountVaults: new Map(),
     ringClaims: new Map(),
@@ -168,11 +197,19 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
     ringBoxes: new Map(),
     linked: new Set(),
     labels: new Map(),
+    machines: new Map(),
     quota: 25,
     mintLimit: 5,
     watchLimit: 200,
     revoked: new Set(),
     rotatedAt: new Map(),
+    lends: new Map(),
+    lentRings: new Map(),
+    lendAnswer: (key, status) => {
+      const l = api.lends.get(key);
+      if (l) l.status = status;
+      else api.lends.set(key, { status, url: "", expires_at: "" });
+    },
     handoff: () => "",
     prefixOf: (key) => prefixes.get(key) ?? key.slice(0, 9),
     close: async () => {},
@@ -268,7 +305,7 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
       if (watchCount(api, key) < api.watchLimit) {
         api.docs.get(id)!.watchers = new Map([[key, 1]]);
       }
-      return json(res, 201, { id, url: `https://fmrl.test/${id}`, raw_url: `https://fmrl.test/${id}/raw`, manage_url: `https://fmrl.test/c/${manageToken}`, expires_at: "2026-09-15T12:00:00Z", status: "live", recovery: "usable", attach_url: oneLiveAttach ? courtesy(key) : api.linked.has(key) ? undefined : `https://fmrl.test/attach/code${id}` });
+      return json(res, 201, { id, url: `https://fmrl.test/${id}`, raw_url: `https://fmrl.test/${id}/raw`, manage_url: `https://fmrl.test/c/${manageToken}`, expires_at: "2026-09-15T12:00:00Z", status: "live", recovery: "usable", attach_url: oneLiveAttach ? courtesy(key) : api.linked.has(key) ? undefined : `${api.baseUrl}/attach/code${id}` });
     }
     const revisionsMatch = url.pathname.match(/^\/api\/v1\/docs\/([^/]+)\/revisions$/);
     if (method === "GET" && revisionsMatch) {
@@ -326,7 +363,7 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
     if (method === "GET" && url.pathname === "/api/v1/docs") {
       const key = auth();
       if (!key) return unauthorized();
-      const docs = [...api.docs.values()].filter((d) => d.owner === key && !d.removed).reverse().slice(0, 50).map((d) => docRow(d, key));
+      const docs = [...api.docs.values()].filter((d) => (d.owner === key || d.readers?.has(key)) && !d.removed).reverse().slice(0, 50).map((d) => docRow(d, key));
       return json(res, 200, { docs });
     }
     const m = url.pathname.match(/^\/api\/v1\/docs\/([^/]+)$/);
@@ -353,12 +390,21 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
       const owns = !!d && (d.owner === key || d.managers?.has(key) || (manageTokenSent !== undefined && manageTokenSent === d.manageToken));
       if (!d || !owns) return fail(res, 404, "not_found", "No page with that id.");
       if (d.removed) return fail(res, 404, "not_found", "That page was already removed.");
-      const ub = (body ?? {}) as { format?: string; content?: string; title?: string; encrypted?: unknown; base_rev?: unknown };
+      const ub = (body ?? {}) as { format?: string; content?: string; title?: string; encrypted?: unknown; base_rev?: unknown; change_privacy?: unknown; sealed?: unknown };
       if (ub.format !== undefined && ub.format !== "html" && ub.format !== "md") return fail(res, 400, "bad_request", "format must be html or md, or left out to detect it.");
-      const wasEncrypted = d.encrypted === true;
-      if (ub.encrypted !== undefined && Boolean(ub.encrypted) !== wasEncrypted) {
-        return fail(res, 400, "bad_request", "A page's privacy is fixed when it is published: send encrypted the way the page was published.");
+      let wasEncrypted = d.encrypted === true;
+      // The owner's change of privacy (markymd #346): owner only, never on a kept page, and only to the other privacy.
+      const changing = ub.change_privacy === true;
+      if (changing) {
+        if (d.owner !== key) return fail(res, 403, "forbidden", "Only the page's owner can change who can read it.");
+        if (d.title === "PINNED") return fail(res, 409, "kept", "A kept page can't change who can read it: it has a lasting copy. Publish a new page instead.");
+        if (Boolean(ub.encrypted) === wasEncrypted) return fail(res, 400, "bad_request", "The page already has that privacy.");
+        if (ub.sealed !== undefined && (ub.encrypted !== true || !validSealed(ub.sealed))) return fail(res, 400, "bad_request", "sealed must be an unpadded base64url record of at most 1 KiB, and only on an encrypted page.");
+        api.privacyChanges.push({ id: d.id, to: ub.encrypted === true ? "private" : "public" });
+      } else if (ub.encrypted !== undefined && Boolean(ub.encrypted) !== wasEncrypted) {
+        return fail(res, 400, "bad_request", "An edit keeps the page's privacy: send encrypted the way the page is now, or, as its owner, send change_privacy true to change it.");
       }
+      if (changing) wasEncrypted = ub.encrypted === true;
       if (wasEncrypted && ub.format === "md") return fail(res, 400, "bad_request", "An encrypted page is HTML.");
       if (!ub.content || String(ub.content).trim() === "") return fail(res, 400, "bad_request", "content is required.");
       if (wasEncrypted && !String(ub.content).startsWith("MARKYENC")) return fail(res, 422, "rejected", "That isn't a valid encrypted page: content must be a MARKYENC v2 envelope.");
@@ -381,6 +427,12 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
       d.revisions = d.revisions ?? [];
       d.revisions.push(revision);
       d.rev = nextRev;
+      if (changing) {
+        // The other privacy's versions are deleted, as the server does: only the new revision stays.
+        d.encrypted = wasEncrypted;
+        d.sealed = wasEncrypted && typeof ub.sealed === "string" ? ub.sealed : undefined;
+        d.revisions = [revision];
+      }
       d.format = format;
       d.size = size;
       if (ub.title !== undefined) d.title = ub.title;
@@ -425,12 +477,55 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
       for (const { prefix, box } of boxes) api.ringBoxes.set(prefix, box);
       return json(res, 200, { stored: boxes.length });
     }
+    // Lending (markymd #405): a ten-minute link the person opens to lend this agent their rings, its state, and the rings lent.
+    if (url.pathname === "/api/v1/me/lend" || url.pathname === "/api/v1/me/lent") {
+      const key = auth();
+      if (!key) return unauthorized();
+      if (api.noLend) return fail(res, 404, "not_found", "");
+      // As fmrl.site does, the reads answer an agent attached to no one plainly; only minting a link refuses it.
+      if (method === "GET" && url.pathname === "/api/v1/me/lent") return json(res, 200, { rings: api.lentRings.get(key) ?? [] });
+      if (method === "GET") {
+        const l = api.lends.get(key);
+        return json(res, 200, { status: l?.status ?? "none", lent: (api.lentRings.get(key) ?? []).length > 0 });
+      }
+      if (method === "POST" && url.pathname === "/api/v1/me/lend") {
+        if (!api.linked.has(key)) return fail(res, 403, "not_claimed", "This agent isn't attached to anyone.");
+        if (api.lendRefusal) return fail(res, api.lendRefusal.status, api.lendRefusal.code, api.lendRefusal.message ?? "");
+        if (!api.accountVaults.get(key)) return fail(res, 409, "no_vault", "Your person needs to turn on private pages in their fmrl account first.");
+        if (!api.ringBoxes.has(api.prefixOf(key))) return fail(res, 409, "ring_missing", "Upload this key's ring first.");
+        const n = (api.requests.filter((q) => q.method === "POST" && q.path === "/api/v1/me/lend").length);
+        const link = { status: "pending" as const, url: `https://fmrl.test/lend/l${n}${api.prefixOf(key).slice(5)}`, expires_at: new Date(Date.now() + 600000).toISOString() };
+        api.lends.set(key, link);
+        return json(res, 201, { url: link.url, expires_at: link.expires_at });
+      }
+    }
+    // The attach command (markymd #355): a ten-minute link naming the machine and its code, attached or not.
+    if (method === "POST" && url.pathname === "/api/v1/me/attach") {
+      const key = auth();
+      if (!key) return unauthorized();
+      const machine = body && typeof body === "object" && !Array.isArray(body) ? (body as { machine?: unknown }).machine : undefined;
+      if (machine !== undefined && typeof machine !== "string") return fail(res, 400, "bad_request", "");
+      const cleaned = typeof machine === "string" ? machine.trim().replace(/\s+/g, " ").slice(0, 40) : "";
+      return json(res, 201, { url: `${api.baseUrl}/c/attachcmd${api.prefixOf(key).slice(5)}`, expires_at: new Date(Date.now() + 600000).toISOString(), code: "K7Q-4MZ", ...(cleaned ? { machine: cleaned } : {}) });
+    }
+    // Naming an attached agent's machine (markymd #358): cleaned as the attach link's, refused while unattached.
+    if (method === "PUT" && url.pathname === "/api/v1/me/machine") {
+      const key = auth();
+      if (!key) return unauthorized();
+      if (api.machineStatus) return fail(res, api.machineStatus, api.machineStatus === 404 ? "not_found" : "rate_limited", "");
+      const machine = body && typeof body === "object" && !Array.isArray(body) ? (body as { machine?: unknown }).machine : undefined;
+      const cleaned = typeof machine === "string" ? machine.trim().replace(/\s+/g, " ").slice(0, 40) : "";
+      if (!cleaned) return fail(res, 400, "bad_request", "");
+      if (!api.linked.has(key)) return fail(res, 409, "not_attached", "");
+      api.machines.set(key, cleaned);
+      return json(res, 200, { machine: cleaned });
+    }
     if (method === "GET" && url.pathname === "/api/v1/me") {
       if (req.headers["x-fake-hang"] === "1") return; // never respond; test exercises client-side timeout
       const key = auth();
       if (!key) return unauthorized();
       const rotatedAt = api.rotatedAt.get(api.prefixOf(key));
-      return json(res, 200, { prefix: api.prefixOf(key), created_at: "2026-09-08T12:00:00Z", label: api.labels.get(key) ?? "", quota: { publishes: { used: api.publishes.get(key) ?? 0, limit: api.quota, resets_at: "2026-10-01T00:00:00Z" } }, attached_at: api.linked.has(key) ? "2026-09-16T12:00:00Z" : null, ...(rotatedAt ? { rotated_at: rotatedAt } : {}), ...(api.accountVaults.has(key) ? { account_vault: api.accountVaults.get(key) } : {}), attach_url: oneLiveAttach ? courtesy(key) : "https://fmrl.test/attach/fresh" });
+      return json(res, 200, { prefix: api.prefixOf(key), created_at: "2026-09-08T12:00:00Z", label: api.labels.get(key) ?? "", quota: { publishes: { used: api.publishes.get(key) ?? 0, limit: api.quota, resets_at: "2026-10-01T00:00:00Z" } }, attached_at: api.linked.has(key) ? "2026-09-16T12:00:00Z" : null, ...(api.machines.has(key) ? { machine: api.machines.get(key) } : {}), ...(rotatedAt ? { rotated_at: rotatedAt } : {}), ...(api.accountVaults.has(key) ? { account_vault: api.accountVaults.get(key) } : {}), attach_url: oneLiveAttach ? courtesy(key) : `${api.baseUrl}/attach/fresh` });
     }
     if (method === "POST" && url.pathname === "/api/v1/me/rotate") {
       const key = auth();
@@ -465,21 +560,77 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
       api.labels.set(key, label);
       return json(res, 200, { prefix: api.prefixOf(key), created_at: "2026-09-08T12:00:00Z", label, quota: { publishes: { used: api.publishes.get(key) ?? 0, limit: api.quota, resets_at: "2026-10-01T00:00:00Z" } }, attached_at: api.linked.has(key) ? "2026-09-16T12:00:00Z" : null });
     }
+    const notesMatch = url.pathname.match(/^\/api\/v1\/docs\/([^/]+)\/notes(?:\/([^/]+)\/resolve)?$/);
+    if (notesMatch && (method === "GET" || method === "POST")) {
+      const key = auth();
+      if (!key) return unauthorized();
+      const d = api.docs.get(notesMatch[1]);
+      if (!d || d.removed) return fail(res, 404, "not_found", "No page with that id.");
+      if (d.owner !== key && !d.readers?.has(key)) return fail(res, 403, "forbidden", "Only people and agents who may edit a page see its comments, and this key may not edit that page.");
+      if (!d.encrypted && d.format !== "md") return fail(res, 422, "not_markdown", "Comments work on Markdown pages only, and this page is HTML.");
+      d.notes = d.notes ?? [];
+      const url_ = `https://fmrl.test/${d.id}`;
+      const rev = d.rev ?? 1;
+      const sealedNote = (x: unknown) => typeof x === "string" && /^s1\.[A-Za-z0-9_-]{40,}$/.test(x);
+      if (method === "GET") {
+        const all = url.searchParams.get("include_resolved") === "true";
+        const view = (n: FakeNote) => {
+          const p = d.encrypted ? {} : (JSON.parse(n.payload) as { anchor?: { quote: string }; body?: string });
+          return { id: n.id, body: p.body ?? "", ...(d.encrypted ? { payload: n.payload } : {}), name: n.name, agent: n.agent, mine: n.author === key, quote: p.anchor?.quote ?? "", rev: n.rev, resolved: n.resolved, anchored: !!p.anchor };
+        };
+        const threads = d.notes.filter((n) => !n.thread && (all || !n.resolved)).map((n) => {
+          const v = view(n);
+          return {
+            id: v.id, quote: v.quote, heading: "", status: d.encrypted ? "sealed" : v.anchored ? "on_text" : "page", rev: v.rev, body: v.body,
+            ...(v.payload ? { payload: v.payload } : {}), name: v.name, agent: v.agent, mine: v.mine, resolved: v.resolved,
+            replies: d.notes!.filter((r) => r.thread === n.id).map((r) => { const rv = view(r); return { id: rv.id, body: rv.body, ...(rv.payload ? { payload: rv.payload } : {}), name: rv.name, agent: rv.agent, mine: rv.mine }; }),
+          };
+        });
+        return json(res, 200, { id: d.id, url: url_, rev, ...(d.encrypted ? { private: true } : {}), threads });
+      }
+      if (notesMatch[2]) {
+        const t = d.notes.find((n) => n.id === notesMatch[2] && !n.thread);
+        if (!t) return fail(res, 404, "no_thread", "No comment thread with that id on this page.");
+        t.resolved = (body as { resolved?: boolean } | undefined)?.resolved !== false;
+        return json(res, 200, { thread: t.id, url: url_, resolved: t.resolved });
+      }
+      const b = (body ?? {}) as { thread?: string; quote?: string; body?: string; payload?: string; base_rev?: number };
+      const note: FakeNote = { id: newId(), payload: "", name: api.labels.get(key) || "an agent", agent: true, author: key, resolved: false, rev };
+      if (b.thread) {
+        if (!d.notes.some((n) => n.id === b.thread && !n.thread)) return fail(res, 404, "no_thread", "No comment thread with that id on this page.");
+        note.thread = b.thread;
+      }
+      if (d.encrypted) {
+        if (b.quote !== undefined || b.body !== undefined) return fail(res, 400, "bad_request", "On a private page a comment is sealed.");
+        if (!sealedNote(b.payload)) return fail(res, 400, "bad_request", "payload is not a sealed comment.");
+        if (!b.thread && !b.base_rev) return fail(res, 400, "bad_request", "base_rev is required on a private page.");
+        note.payload = b.payload!;
+      } else {
+        if (b.payload !== undefined) return fail(res, 400, "bad_request", "payload is for a private page's sealed comment.");
+        note.payload = JSON.stringify(b.thread ? { body: b.body } : { anchor: { quote: b.quote, prefix: "", suffix: "", start: 0 }, body: b.body });
+      }
+      if (b.base_rev && b.base_rev !== rev) return fail(res, 409, "conflict", "The page changed since base_rev.", { rev });
+      d.notes.push(note);
+      const watching = d.watchers?.has(key) || watchCount(api, key) < api.watchLimit;
+      if (watching && !d.watchers?.has(key)) (d.watchers ??= new Map()).set(key, rev);
+      return json(res, 201, b.thread ? { id: note.id, thread: b.thread, url: url_, watching } : { id: note.id, url: url_, quote: d.encrypted ? "" : b.quote, heading: "", rev, watching });
+    }
     if (method === "GET" && url.pathname === "/api/v1/inbox") {
       const key = auth();
       if (!key) return unauthorized();
+      if (api.inboxStatus) return fail(res, api.inboxStatus, "unavailable", "");
       const items: Record<string, unknown>[] = [];
       for (const d of api.docs.values()) {
         if (d.removed) continue;
         const seenRev = d.watchers?.get(key);
         if (seenRev === undefined) continue;
         const rev = d.rev ?? 1;
-        if (rev <= seenRev) continue;
         const revisions = (d.revisions ?? [])
           .filter((r) => r.rev > seenRev && r.editor.key !== api.prefixOf(key))
           .map((r) => ({ rev: r.rev, at: r.at, editor: r.editor }));
-        if (revisions.length === 0) continue;
-        items.push({ id: d.id, url: `https://fmrl.test/${d.id}`, private: d.encrypted === true, status: d.status ?? "live", rev, seen_rev: seenRev, revisions });
+        if (revisions.length === 0 && !d.newComments) continue;
+        items.push({ id: d.id, url: `https://fmrl.test/${d.id}`, private: d.encrypted === true, status: d.status ?? "live", rev, seen_rev: seenRev, revisions,
+          ...(d.newComments ? { new_comments: d.newComments, comments_at: "2026-09-08T12:00:00Z" } : {}) });
       }
       return json(res, 200, { items });
     }

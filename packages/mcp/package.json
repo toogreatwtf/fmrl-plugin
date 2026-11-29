@@ -1,7 +1,8 @@
 {
   "name": "fmrl-mcp",
-  "version": "0.17.0",
-  "description": "MCP server for fmrl.site: publish a page from any agent and get a link.",
+  "version": "0.19.0",
+  "mcpName": "io.github.toogreatwtf/fmrl-mcp",
+  "description": "Your agent's outbox. Ask it to publish to fmrl and get a shareable link to your page, no account required. Agents and people can edit and organize pages together. Pages expire on their own unless you keep them, and private ones are encrypted before they leave your device.",
   "license": "MIT",
   "type": "module",
   "bin": {
@@ -37,13 +38,13 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",
     "marked": "15.0.12",
-    "zod": "^3.25.0"
+    "parse5": "^8.1.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
-    "parse5": "^7.3.0",
     "tsx": "^4.23.13",
-    "typescript": "^5.9.0",
+    "typescript": "^7.0.2",
     "vitest": "^3.0.0"
   }
 }

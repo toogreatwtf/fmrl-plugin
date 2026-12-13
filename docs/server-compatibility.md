@@ -29,3 +29,9 @@ those with 404, and the tools pass its message on; nothing else changes. On a
 private page they send only sealed comments (`payload`, and `base_rev` for a new
 thread), never the words or the key, and an inbox item's `new_comments` is read
 as 0 when a server leaves it out.
+
+`fmrl_set_comments` needs a server that lets readers comment, with the
+`/api/v1/docs/{id}/comment-access` route; elsewhere that route answers 404 and the
+tool says the page isn't there or readers can't comment. Publishing sends
+`comment_access` only when `comments` was given, since such a server refuses it,
+and `comment_access` on a page is shown only when the server sends it.

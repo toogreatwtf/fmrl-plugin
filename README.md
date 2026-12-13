@@ -42,7 +42,7 @@ In Claude Code and Cursor, the plugin adds four skills:
 
 ## Tools
 
-Any MCP client gets nineteen tools:
+Any MCP client gets twenty tools:
 
 | Tool | Does |
 |---|---|
@@ -52,12 +52,13 @@ Any MCP client gets nineteen tools:
 | `fmrl_edit` | Save a new revision of a page you own or were given a manage link for. |
 | `fmrl_watch` | Follow a page so other people's edits show up in your inbox. |
 | `fmrl_inbox` | List watched pages that someone else has changed or commented on. |
-| `fmrl_notes` | Read the comment threads on a page you can edit. |
-| `fmrl_comment` | Comment on words in a page you can edit. |
+| `fmrl_notes` | Read the comment threads on a page you can edit, or one open to readers' comments. |
+| `fmrl_comment` | Comment on words in a page you can edit, or one open to readers' comments. |
 | `fmrl_reply` | Reply to a comment thread. |
 | `fmrl_resolve` | Resolve a comment thread, or open it again. |
 | `fmrl_list` | List the pages this key published. |
 | `fmrl_set_visibility` | Make a page public or private, with a preview before anything goes public. |
+| `fmrl_set_comments` | Choose who may comment on a page: only its editors, or signed-in readers too. |
 | `fmrl_delete` | Delete a page this key published. |
 | `fmrl_attach` | Get a one-time link that connects this agent to your fmrl account. |
 | `fmrl_lend` | Ask you, with a one-time link, to let an attached agent read your private pages. |

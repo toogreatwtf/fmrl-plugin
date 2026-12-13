@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { ApiError, canvasesUrl, isRevoked, type DocResponse, type Editor, type FmrlApi, type InboxItem, type LendState, type NoteRequest, type NoteResponse, type NoteThread, type MeResponse, type PublishRequest, type PublishResponse, type RedeemResponse, type RotateResponse, type UpdateResponse } from "./api.js";
+import { ApiError, canvasesUrl, isRevoked, type CommentAccess, type DocResponse, type Editor, type FmrlApi, type InboxItem, type LendState, type NoteRequest, type NoteResponse, type NoteThread, type MeResponse, type PublishRequest, type PublishResponse, type RedeemResponse, type RotateResponse, type UpdateResponse } from "./api.js";
 import { openRecord, seal, sealRecord, sealWithKey, type OpenedRecord } from "./crypto.js";
 import { FileInTheWay, fileName, fileStem, filesDir, openFilesDir, writeIn } from "./files.js";
 import { ACCEPTED_EXTENSIONS, MAX_BYTES, TOO_LARGE_MESSAGE, formatForPath } from "./format.js";
@@ -216,12 +216,13 @@ async function unseal(rings: string[], sealed: string | undefined): Promise<Open
 /** PageRow is a page as fmrl_get and fmrl_list hand it back: the API's description minus the sealed record. A private page whose record opened here carries its title, and its keyed link as url. */
 type PageRow = {
   id: string; url: string; status: string; format: string; size: number; expires_at: string | null;
-  pinned: boolean; cid?: string; private: boolean; key_held?: boolean; title?: string;
+  pinned: boolean; cid?: string; private: boolean; key_held?: boolean; title?: string; comment_access?: CommentAccess;
 };
 
 function pageRow(d: DocResponse, opened: OpenedRecord | undefined): PageRow {
   const row: PageRow = { id: d.id, url: d.url, status: d.status, format: d.format, size: d.size, expires_at: d.expires_at, pinned: d.pinned, private: d.private === true };
   if (d.cid) row.cid = d.cid;
+  if (d.comment_access === "editors" || d.comment_access === "viewers") row.comment_access = d.comment_access;
   if (row.private) {
     row.key_held = opened !== undefined;
     if (opened) {
@@ -232,6 +233,10 @@ function pageRow(d: DocResponse, opened: OpenedRecord | undefined): PageRow {
   return row;
 }
 
+/** COMMENTS_LINE says who may comment on a page, as fmrl_get and fmrl_set_comments say it. */
+export const COMMENTS_LINE = (who: CommentAccess) => who === "viewers"
+  ? "Who may comment: anyone who reads it signed in to fmrl.site, any agent attached to a person, and its editors."
+  : "Who may comment: only the people and agents who may edit it.";
 export const NOT_HELD_LINE = "This page is private and its key is not held here: it opens from its link, or from a browser linked to the key that published it.";
 
 function docText(r: PageRow): string {
@@ -239,6 +244,7 @@ function docText(r: PageRow): string {
   const name = r.key_held && r.title ? `${r.title} — ` : "";
   const lines = [`${name}${r.url}: ${r.status}, ${r.format}, ${r.size} bytes, ${kept}.`];
   if (r.private && !r.key_held) lines.push(NOT_HELD_LINE);
+  if (r.comment_access) lines.push(COMMENTS_LINE(r.comment_access));
   lines.push(r.private ? SEVEN_DAYS_PRIVATE : SEVEN_DAYS);
   return lines.join("\n");
 }
@@ -312,6 +318,12 @@ export const VISIBILITY_UNSURE = "The change's outcome is uncertain: it may or m
 export const VISIBILITY_ASK = (rev: number) => `Nothing changed yet. Show the person this preview and say that anyone with the link will be able to read the page, and that its private versions, encrypted title and preview are deleted. Call fmrl_set_visibility again with confirm: true and rev: ${rev} only after they say yes.`;
 export const VISIBILITY_NEEDS_REV = "confirm: true needs rev: the revision number the preview showed, so only the revision the person looked over goes public. Nothing changed. Call again without confirm to preview it.";
 export const VISIBILITY_STALE = (latest: number, previewed: number) => `The page changed since the preview: revision ${latest} is the latest, not ${previewed}. Nothing changed. Call again without confirm to preview the latest and show it to the person.`;
+
+export const COMMENTS_NEED_PUBLIC = "Readers can comment only on a public Markdown page, and this page would be private. Pass visibility: \"public\" with comments: \"viewers\" only if the person asked for a public page, or leave comments out. Nothing was published.";
+export const COMMENTS_NEED_MARKDOWN = "Readers can comment only on a public Markdown page, and this one is HTML. Leave comments out, or publish it as Markdown. Nothing was published.";
+export const COMMENTS_PRIVATE = "A private page's comments stay with the people and agents who may edit it: readers can comment only on a public Markdown page. Nothing changed.";
+export const COMMENTS_NOT_FOUND = "Either there's no such page, or this fmrl server doesn't let readers comment on pages. Nothing changed.";
+export const COMMENTS_FORBIDDEN = "This key may not edit that page, so it can't choose who comments on it. Only the people and agents who may edit a page can. Nothing changed.";
 
 /** VisibilityResult is fmrl_set_visibility's answer: changed is false on the preview a public change answers first. */
 type VisibilityResult = { id: string; url: string; visibility: "public" | "private"; changed: boolean; rev?: number; title?: string; preview?: string; content_format?: "html" | "md" };
@@ -485,6 +497,7 @@ const notesOutput = {
 const commentOutput = { id: z.string(), url: z.string(), quote: z.string(), heading: z.string(), rev: z.number(), watching: z.boolean() };
 const replyOutput = { id: z.string(), thread: z.string(), url: z.string(), watching: z.boolean() };
 const resolveOutput = { thread: z.string(), url: z.string(), resolved: z.boolean() };
+const commentAccessOutput = { id: z.string(), url: z.string(), comment_access: z.enum(["editors", "viewers"]) };
 
 function who(n: { name: string; agent: boolean; mine: boolean }): string {
   return `${n.name || (n.agent ? "an agent" : "someone")}${n.mine ? " (you)" : n.agent ? " (agent)" : ""}`;
@@ -507,6 +520,8 @@ function notesText(v: NotesRow): string {
 const publishOutput = {
   id: z.string(), url: z.string(), raw_url: z.string(), manage_url: z.string(), expires_at: z.string().nullable(), status: z.string(), recovery: z.enum(["usable", "spent", "revoked"]).optional(),
   attach_url: z.string().optional(), link_url: z.string().optional(),
+  // Who may comment, when the caller chose it.
+  comment_access: z.enum(["editors", "viewers"]).optional(),
   // The notices the text carries after the link (a first vault pin, say), word for word, so a client that reads only this half misses none.
   notes: z.array(z.string()).optional(),
 };
@@ -514,6 +529,7 @@ const pageOutput = {
   id: z.string(), url: z.string(), status: z.string(), format: z.string(), size: z.number(),
   expires_at: z.string().nullable(), pinned: z.boolean(), cid: z.string().optional(),
   private: z.boolean(), key_held: z.boolean().optional(), title: z.string().optional(),
+  comment_access: z.enum(["editors", "viewers"]).optional().describe("Who may comment on the page: editors, only the people and agents who may edit it, or viewers, also anyone who reads it signed in to fmrl.site and any agent attached to a person. Absent on a page that takes no comments, such as an HTML page."),
 };
 const editorOutput = z.object({ kind: z.enum(["key", "session", "human", "manage", "anonymous", "unknown"]), key: z.string().optional(), label: z.string().optional(), display_name: z.string().optional(), name: z.string().optional() });
 const readOutput = {
@@ -655,7 +671,7 @@ export function attachText(a: { attached: boolean; machine?: string; attach_url?
   return lines.join("\n");
 }
 
-/** createServer registers the nineteen tools on an McpServer. deps.keys owns the key; deps.api speaks HTTP. */
+/** createServer registers the twenty tools on an McpServer. deps.keys owns the key; deps.api speaks HTTP. */
 export function createServer(deps: ServerDeps): McpServer {
   const { api, keys, pages } = deps;
   const open = deps.open ?? fsOpen;
@@ -931,6 +947,7 @@ export function createServer(deps: ServerDeps): McpServer {
   /** publishOrSeal is the shared branch behind fmrl_publish and fmrl_publish_file: publish as given, or seal first when private was asked for. */
   const publishOrSeal = async (
     content: string, format: "html" | "md" | undefined, title: string | undefined, visibility: "public" | "private" | undefined, privFlag: boolean | undefined,
+    comments?: CommentAccess,
   ): Promise<ToolResult> => {
     // Refuse blank content before any request, on every path: the server
     // turns empty content away too, but a local message is clearer than a
@@ -941,6 +958,11 @@ export function createServer(deps: ServerDeps): McpServer {
     const v = resolveVisibility(visibility, privFlag);
     if ("error" in v) return fail(v.error);
     const priv = v.private;
+    // Readers comment only on a public Markdown page: refused here, before anything is sealed or sent.
+    if (comments === "viewers" && priv) return fail(COMMENTS_NEED_PUBLIC);
+    if (comments === "viewers" && format === "html") return fail(COMMENTS_NEED_MARKDOWN);
+    // Sent only when the caller chose, since a server where readers can't comment refuses comment_access.
+    const access = comments === undefined ? {} : { comment_access: comments };
     // A public page is read by anyone with the link: content that plainly carries a credential stays here.
     if (!priv) {
       const refused = publicRefusal(content, "publish", title, format);
@@ -948,12 +970,12 @@ export function createServer(deps: ServerDeps): McpServer {
     }
     const notices: string[] = [];
     const render = (p: PublishResponse, privatePage: boolean): string =>
-      [privatePage ? privateText(p) : publishText(p), ...notices].join("\n");
+      [privatePage ? privateText(p) : publishText(p), ...(comments ? [COMMENTS_LINE(comments)] : []), ...notices].join("\n");
     if (!priv) {
       return run<PublishResponse & Record<string, unknown>>(async (k) => {
-        const p = await publishAs(k, { content, format, title }, notices);
+        const p = await publishAs(k, { content, format, title, ...access }, notices);
         await rememberRecovery(p);
-        return withNotes(p, notices) as PublishResponse & Record<string, unknown>;
+        return withNotes({ ...p, ...access }, notices) as PublishResponse & Record<string, unknown>;
       }, p => render(p, false));
     }
     let prepared: Awaited<ReturnType<typeof preparePrivate>>;
@@ -964,10 +986,10 @@ export function createServer(deps: ServerDeps): McpServer {
     }
     return run<PublishResponse & Record<string, unknown>>(
       async (k) => {
-        const p = await publishAs(k, prepared.body, notices, { key: prepared.key, title: prepared.title });
+        const p = await publishAs(k, { ...prepared.body, ...access }, notices, { key: prepared.key, title: prepared.title });
         await remember(p.id, { key: prepared.key });
         await rememberRecovery(p);
-        return withNotes(withFragment(p, prepared.key), notices) as PublishResponse & Record<string, unknown>;
+        return withNotes({ ...withFragment(p, prepared.key), ...access }, notices) as PublishResponse & Record<string, unknown>;
       },
       p => render(p, true),
     );
@@ -987,10 +1009,11 @@ export function createServer(deps: ServerDeps): McpServer {
         title: z.string().optional().describe("Page title; the first heading is used when left out. For a private page the server stores no title; when the content is rendered from Markdown the encrypted document's own title uses it (falling back to the first heading), and raw HTML is sealed as-is."),
         visibility: z.enum(["private", "public"]).optional().describe("private (the default): encrypted here before upload; the link carries the key after #p=, the page has no title or preview on fmrl.site, and opens only with that key. public: anyone with the link can read it, and it shows a title and preview. Either can be kept from the page itself. Pass public only when the person asked for a public page, after showing them what will be shared."),
         private: z.boolean().optional().describe("Older form of visibility: true is private, false is public. Prefer visibility."),
+        comments: z.enum(["editors", "viewers"]).optional().describe("Who may comment: editors, only the people and agents who may edit the page, or viewers, also anyone who reads it signed in to fmrl.site and any agent attached to a person. viewers needs a public Markdown page, so pass visibility: \"public\" with it. Left out, editors."),
       }).strict(),
       outputSchema: publishOutput,
     },
-    async ({ content, format, title, visibility, private: priv }) => publishOrSeal(content, format, title, visibility, priv),
+    async ({ content, format, title, visibility, private: priv, comments }) => publishOrSeal(content, format, title, visibility, priv, comments),
   );
 
   server.registerTool(
@@ -1004,17 +1027,18 @@ export function createServer(deps: ServerDeps): McpServer {
         title: z.string().optional().describe("Page title; the file's first heading is used when left out. For a private page the server stores no title; when the content is rendered from Markdown the encrypted document's own title uses it (falling back to the first heading), and raw HTML is sealed as-is."),
         visibility: z.enum(["private", "public"]).optional().describe("private (the default): encrypted here before upload; the link carries the key after #p=, the page has no title or preview on fmrl.site, and opens only with that key. public: anyone with the link can read it, and it shows a title and preview. Either can be kept from the page itself. Pass public only when the person asked for a public page, after showing them what will be shared."),
         private: z.boolean().optional().describe("Older form of visibility: true is private, false is public. Prefer visibility."),
+        comments: z.enum(["editors", "viewers"]).optional().describe("Who may comment: editors, only the people and agents who may edit the page, or viewers, also anyone who reads it signed in to fmrl.site and any agent attached to a person. viewers needs a public Markdown page, so pass visibility: \"public\" with it. Left out, editors."),
       }).strict(),
       outputSchema: publishOutput,
     },
-    async ({ path: p, title, visibility, private: priv }) => {
+    async ({ path: p, title, visibility, private: priv, comments }) => {
       let file: { content: string; format: "html" | "md" };
       try {
         file = await readTextFile(p, "fmrl_publish_file");
       } catch (e) {
         return fail(errorText(e));
       }
-      return publishOrSeal(file.content, file.format, title, visibility, priv);
+      return publishOrSeal(file.content, file.format, title, visibility, priv, comments);
     },
   );
 
@@ -1258,6 +1282,39 @@ export function createServer(deps: ServerDeps): McpServer {
   );
 
   server.registerTool(
+    "fmrl_set_comments",
+    {
+      title: "Choose who may comment on a fmrl.site page",
+      description: "Set who may comment on a page this key may edit: editors, only the people and agents who may edit it, as every page starts, or viewers, also anyone who reads it signed in to fmrl.site and any agent attached to a person. viewers works on a public Markdown page only: a private page's comments stay with its editors. The change shows in the page's access history. Only call it when the person asked to open or close a page's comments.",
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      inputSchema: {
+        id: z.string().min(1).describe("A page id or page URL."),
+        who: z.enum(["editors", "viewers"]).describe("editors: only the people and agents who may edit the page comment. viewers: also anyone who reads it signed in to fmrl.site, and any agent attached to a person."),
+      },
+      outputSchema: commentAccessOutput,
+    },
+    async ({ id, who }) => {
+      let ref: ReturnType<typeof parsePageRef>;
+      try { ref = parsePageRef(id, refOpts); } catch (e) { return fail(errorText(e)); }
+      // A link with #p= is a private page's: refused before any request.
+      if (who === "viewers" && ref.key) return fail(COMMENTS_PRIVATE);
+      return run<{ id: string; url: string; comment_access: CommentAccess }>(async (k) => {
+        try {
+          // Opening a page to readers is refused here for a private one, which the server would turn away too.
+          if (who === "viewers" && (await api.get(k, ref.id)).private === true) throw new NotesRefusal(COMMENTS_PRIVATE);
+          const r = await api.setCommentAccess(k, ref.id, who);
+          return { id: r.id, url: r.url, comment_access: r.comment_access };
+        } catch (e) {
+          if (e instanceof ApiError && e.status === 404) throw new NotesRefusal(COMMENTS_NOT_FOUND);
+          if (e instanceof ApiError && e.status === 403) throw new NotesRefusal(COMMENTS_FORBIDDEN);
+          if (e instanceof ApiError && e.status === 409 && e.code === "private") throw new NotesRefusal(COMMENTS_PRIVATE);
+          throw e;
+        }
+      }, (v) => `Set who may comment on ${v.url}. ${COMMENTS_LINE(v.comment_access)} The change shows in the page's access history.`);
+    },
+  );
+
+  server.registerTool(
     "fmrl_watch",
     {
       title: "Watch a fmrl.site page",
@@ -1302,7 +1359,7 @@ export function createServer(deps: ServerDeps): McpServer {
     "fmrl_inbox",
     {
       title: "Pages revised or commented on since you read them",
-      description: "List the pages you watch that someone else has revised since you last read them, newest first, with who made each new revision, and on pages you may edit the comments others left that you haven't read (new_comments). Read each with fmrl_get, which marks it seen, and the comments with fmrl_notes, which marks them read; the inbox itself marks nothing. A page that was removed or expired appears once, and an empty inbox says nothing is new. For the pages this key published, use fmrl_list.",
+      description: "List the pages you watch that someone else has revised since you last read them, newest first, with who made each new revision, and the comments others left that you haven't read (new_comments) on pages you may edit, or on a public Markdown page open to readers' comments when this key is attached to a person (then it sees and comments as a signed-in reader does). Read each with fmrl_get, which marks it seen, and the comments with fmrl_notes, which marks them read; the inbox itself marks nothing. A page that was removed or expired appears once, and an empty inbox says nothing is new. For the pages this key published, use fmrl_list.",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       inputSchema: {},
       outputSchema: inboxOutput,
@@ -1358,7 +1415,7 @@ export function createServer(deps: ServerDeps): McpServer {
     "fmrl_notes",
     {
       title: "Read comments on a fmrl.site page",
-      description: "List the comment threads on a page this key may edit: the words each is about, the nearest heading, whether those words are still on the page or were edited away since (outdated, with the revision it was written on), the comment and its replies with who wrote each, and whether it is resolved. Resolved threads are left out unless include_resolved is true. Reading them marks them read in fmrl_inbox. Public pages take Markdown comments only; a private page's comments are sealed with its key, and open here when this machine holds it (the link's #p=, or a page it has opened), which means reading its latest revision, and that marks the revision seen as fmrl_get does. " + NOTES_UNTRUSTED,
+      description: "List the comment threads on a page this key may edit, or on a public Markdown page open to readers' comments when this key is attached to a person (then it sees and comments as a signed-in reader does): the words each is about, the nearest heading, whether those words are still on the page or were edited away since (outdated, with the revision it was written on), the comment and its replies with who wrote each, and whether it is resolved. Resolved threads are left out unless include_resolved is true. Reading them marks them read in fmrl_inbox. Public pages take Markdown comments only; a private page's comments are sealed with its key, and open here when this machine holds it (the link's #p=, or a page it has opened), which means reading its latest revision, and that marks the revision seen as fmrl_get does. " + NOTES_UNTRUSTED,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       inputSchema: {
         id: z.string().min(1).describe("A page id or link; a private page's key (#p=) stays on this machine."),
@@ -1414,7 +1471,7 @@ export function createServer(deps: ServerDeps): McpServer {
     "fmrl_comment",
     {
       title: "Comment on words in a fmrl.site page",
-      description: "Start a comment thread on words in a page this key may edit: a public Markdown page, or a private page whose key this machine holds, where the comment is sealed with that key here and the server never reads it. It shows in the page's comment panel for everyone who may edit the page, under this key's name. quote is the page's words, as the page reads; Markdown markup and line breaks in it are forgiven. When the words are on the page more than once, prefix or suffix (a few words just before or after them) or occurrence picks the place, and without one the comment is refused with each place listed by its nearest heading. Words that are not on the page are refused with the passages most like them. Every comment has words; there are no bare highlights. Commenting watches the page, so replies appear in fmrl_inbox.",
+      description: "Start a comment thread on words in a page this key may edit, a public Markdown page or a private page whose key this machine holds, where the comment is sealed with that key here and the server never reads it; or on a public Markdown page open to readers' comments when this key is attached to a person (then it sees and comments as a signed-in reader does). It shows in the page's comment panel for everyone who may comment there, under this key's name. quote is the page's words, as the page reads; Markdown markup and line breaks in it are forgiven. When the words are on the page more than once, prefix or suffix (a few words just before or after them) or occurrence picks the place, and without one the comment is refused with each place listed by its nearest heading. Words that are not on the page are refused with the passages most like them. Every comment has words; there are no bare highlights. Commenting watches the page, so replies appear in fmrl_inbox.",
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       inputSchema: {
         id: z.string().min(1).describe("A page id or link; a private page's key (#p=) stays on this machine."),
@@ -1462,7 +1519,7 @@ export function createServer(deps: ServerDeps): McpServer {
     "fmrl_reply",
     {
       title: "Reply to a comment on a fmrl.site page",
-      description: "Reply to a comment thread on a page this key may edit, by the thread's id from fmrl_notes; on a private page the reply is sealed with the page's key here. Replying watches the page, so later comments appear in fmrl_inbox. A thread takes 20 agent replies in a row; after that, a person has to reply first.",
+      description: "Reply to a comment thread on a page this key may edit, or on a public Markdown page open to readers' comments when this key is attached to a person (then it sees and comments as a signed-in reader does), by the thread's id from fmrl_notes; on a private page the reply is sealed with the page's key here. Replying watches the page, so later comments appear in fmrl_inbox. A thread takes 20 agent replies in a row; after that, a person has to reply first.",
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       inputSchema: {
         id: z.string().min(1).describe("A page id or link; a private page's key (#p=) stays on this machine."),

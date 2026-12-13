@@ -317,9 +317,9 @@ describe("account vault sync integration", () => {
 });
 
 describe("tools", () => {
-  it("lists exactly the nineteen tools", async () => {
+  it("lists exactly the twenty tools", async () => {
     const names = (await client.listTools()).tools.map((t) => t.name).sort();
-    expect(names).toEqual(["fmrl_attach", "fmrl_comment", "fmrl_delete", "fmrl_edit", "fmrl_get", "fmrl_inbox", "fmrl_lend", "fmrl_list", "fmrl_notes", "fmrl_publish", "fmrl_publish_file", "fmrl_redeem", "fmrl_reply", "fmrl_resolve", "fmrl_rotate", "fmrl_set_visibility", "fmrl_status", "fmrl_watch", "fmrl_whoami"]);
+    expect(names).toEqual(["fmrl_attach", "fmrl_comment", "fmrl_delete", "fmrl_edit", "fmrl_get", "fmrl_inbox", "fmrl_lend", "fmrl_list", "fmrl_notes", "fmrl_publish", "fmrl_publish_file", "fmrl_redeem", "fmrl_reply", "fmrl_resolve", "fmrl_rotate", "fmrl_set_comments", "fmrl_set_visibility", "fmrl_status", "fmrl_watch", "fmrl_whoami"]);
   });
   it("fmrl_attach answers the link with the ring, the code and the machine, and is a no-op once attached", async () => {
     const r = await call("fmrl_attach", { machine: "Studio" });
@@ -1747,6 +1747,128 @@ describe("fmrl_set_visibility", () => {
   });
 });
 
+describe("who may comment", () => {
+  const md = "# Plan\n\nWe ship on Friday.\n";
+  const accessRequests = () => fake.requests.filter((q) => q.path.endsWith("/comment-access"));
+  beforeEach(() => { fake.readerComments = true; });
+
+  it("fmrl_set_comments opens a public Markdown page to readers, and fmrl_get and fmrl_list say so", async () => {
+    const pub = await call("fmrl_publish", { visibility: "public", content: md, format: "md" });
+    const { id, url } = pub.structuredContent as { id: string; url: string };
+    expect((await call("fmrl_get", { id })).structuredContent).toMatchObject({ comment_access: "editors" });
+    const r = await call("fmrl_set_comments", { id: url, who: "viewers" });
+    expect(r.isError, text(r)).toBeFalsy();
+    expect(r.structuredContent).toEqual({ id, url, comment_access: "viewers" });
+    expect(text(r)).toContain("anyone who reads it signed in to fmrl.site");
+    expect(text(r)).toContain("access history");
+    expect(accessRequests().at(-1)).toMatchObject({ method: "POST", path: `/api/v1/docs/${id}/comment-access`, body: { comment_access: "viewers" } });
+    const got = await call("fmrl_get", { id });
+    expect(got.structuredContent).toMatchObject({ comment_access: "viewers" });
+    expect(text(got)).toContain("Who may comment: anyone who reads it signed in to fmrl.site");
+    expect((await call("fmrl_list")).structuredContent).toMatchObject({ docs: [{ id, comment_access: "viewers" }] });
+    const back = await call("fmrl_set_comments", { id, who: "editors" });
+    expect(back.structuredContent).toEqual({ id, url, comment_access: "editors" });
+    expect(text(back)).toContain("only the people and agents who may edit it");
+  });
+
+  it("fmrl_set_comments refuses viewers on a private page here, and lets editors through", async () => {
+    const priv = await call("fmrl_publish", { content: md });
+    const { id, url } = priv.structuredContent as { id: string; url: string };
+    for (const ref of [url, id]) {
+      const r = await call("fmrl_set_comments", { id: ref, who: "viewers" });
+      expect(r.isError).toBe(true);
+      expect(text(r)).toContain("A private page's comments stay with the people and agents who may edit it");
+    }
+    expect(accessRequests()).toEqual([]);
+    const ok = await call("fmrl_set_comments", { id: url, who: "editors" });
+    expect(ok.isError, text(ok)).toBeFalsy();
+    expect(ok.structuredContent).toMatchObject({ id, comment_access: "editors" });
+    expect((await call("fmrl_get", { id: url })).structuredContent).toMatchObject({ private: true, comment_access: "editors" });
+  });
+
+  it("fmrl_set_comments says when the page isn't there or readers can't comment on this server", async () => {
+    const pub = await call("fmrl_publish", { visibility: "public", content: md, format: "md" });
+    const { id } = pub.structuredContent as { id: string };
+    fake.readerComments = false;
+    const off = await call("fmrl_set_comments", { id, who: "editors" });
+    expect(off.isError).toBe(true);
+    expect(text(off)).toBe("Either there's no such page, or this fmrl server doesn't let readers comment on pages. Nothing changed.");
+    expect((await call("fmrl_get", { id })).structuredContent).not.toHaveProperty("comment_access");
+    fake.readerComments = true;
+    const missing = await call("fmrl_set_comments", { id: "abcdefghjkmn", who: "viewers" });
+    expect(text(missing)).toBe("Either there's no such page, or this fmrl server doesn't let readers comment on pages. Nothing changed.");
+  });
+
+  it("fmrl_set_comments refuses a page this key may not edit", async () => {
+    const other = await agent({ file: "theirs" });
+    const theirs = await other.call("fmrl_publish", { visibility: "public", content: md, format: "md" });
+    const { id } = theirs.structuredContent as { id: string };
+    const r = await call("fmrl_set_comments", { id, who: "viewers" });
+    expect(r.isError).toBe(true);
+    expect(text(r)).toContain("This key may not edit that page");
+    expect(fake.docs.get(id)!.commentAccess).toBeUndefined();
+  });
+
+  it("fmrl_publish sends comment_access only when comments is given, and refuses viewers on a private page without a request", async () => {
+    const open = await call("fmrl_publish", { visibility: "public", content: md, format: "md", comments: "viewers" });
+    expect(open.isError, text(open)).toBeFalsy();
+    expect(lastPublish().body).toMatchObject({ comment_access: "viewers" });
+    expect(open.structuredContent).toMatchObject({ comment_access: "viewers" });
+    expect(text(open)).toContain("Who may comment: anyone who reads it signed in to fmrl.site");
+    expect(fake.docs.get((open.structuredContent as { id: string }).id)!.commentAccess).toBe("viewers");
+
+    const plain = await call("fmrl_publish", { visibility: "public", content: md, format: "md" });
+    expect(plain.isError, text(plain)).toBeFalsy();
+    expect(lastPublish().body).not.toHaveProperty("comment_access");
+    expect(plain.structuredContent).not.toHaveProperty("comment_access");
+
+    const before = fake.requests.length;
+    for (const args of [{ content: md, comments: "viewers" }, { content: md, visibility: "private", comments: "viewers" }]) {
+      const r = await call("fmrl_publish", args);
+      expect(r.isError).toBe(true);
+      expect(text(r)).toContain("Readers can comment only on a public Markdown page");
+      expect(text(r)).toContain('visibility: "public"');
+    }
+    expect(fake.requests.length).toBe(before);
+
+    const editors = await call("fmrl_publish", { content: md, comments: "editors" });
+    expect(editors.isError, text(editors)).toBeFalsy();
+    expect(lastPublish().body).toMatchObject({ encrypted: true, comment_access: "editors" });
+  });
+
+  it("fmrl_publish_file takes comments too, and refuses viewers on an HTML file", async () => {
+    const file = path.join(dir, "plan.md");
+    await writeFile(file, md);
+    const r = await call("fmrl_publish_file", { path: file, visibility: "public", comments: "viewers" });
+    expect(r.isError, text(r)).toBeFalsy();
+    expect(lastPublish().body).toMatchObject({ format: "md", comment_access: "viewers" });
+    const html = path.join(dir, "plan.html");
+    await writeFile(html, "<h1>Plan</h1>");
+    const before = fake.requests.length;
+    const h = await call("fmrl_publish_file", { path: html, visibility: "public", comments: "viewers" });
+    expect(h.isError).toBe(true);
+    expect(text(h)).toContain("this one is HTML");
+    const p = await call("fmrl_publish_file", { path: file, comments: "viewers" });
+    expect(text(p)).toContain("Readers can comment only on a public Markdown page");
+    expect(fake.requests.length).toBe(before);
+  });
+
+  it("an attached agent that may not edit comments on a page open to readers", async () => {
+    const pub = await call("fmrl_publish", { visibility: "public", content: md, format: "md", comments: "viewers" });
+    const { id } = pub.structuredContent as { id: string };
+    const bKey = plantKey("Bee");
+    const b = await agent({ file: "reader", apiKey: bKey });
+    fake.linked.add(bKey);
+    const c = await b.call("fmrl_comment", { id, quote: "ship on Friday", body: "Can we?" });
+    expect(c.isError, text(c)).toBeFalsy();
+    expect((await b.call("fmrl_notes", { id })).structuredContent).toMatchObject({ threads: [{ body: "Can we?", mine: true }] });
+    const thread = (c.structuredContent as { id: string }).id;
+    expect((await b.call("fmrl_resolve", { id, thread })).isError).toBe(true);
+    await call("fmrl_set_comments", { id, who: "editors" });
+    expect((await b.call("fmrl_notes", { id })).isError).toBe(true);
+  });
+});
+
 /** agent is another MCP client on the same fake API: its own key file, page store, name and client name. */
 const agent = async (opts: { file: string; agentName?: string; clientName?: string; apiKey?: string; api?: FmrlApi; log?: (l: string) => void }) => {
   const api = opts.api ?? new FmrlApi(fake.baseUrl);
@@ -1767,7 +1889,7 @@ const patches = () => fake.requests.filter((q) => q.method === "PATCH" && q.path
 describe("tool definitions", () => {
   it("declare their behavior hints and describe every input", async () => {
     const tools = (await client.listTools()).tools;
-    expect(tools).toHaveLength(19);
+    expect(tools).toHaveLength(20);
     const hints = Object.fromEntries(tools.map((t) => [t.name, t.annotations]));
     for (const t of tools) {
       expect(t.annotations, t.name).toMatchObject({ readOnlyHint: expect.any(Boolean), destructiveHint: expect.any(Boolean), idempotentHint: expect.any(Boolean), openWorldHint: true });
@@ -1785,7 +1907,7 @@ describe("fmrl_watch and fmrl_inbox", () => {
   it("describe the tools as the brief words them", async () => {
     const tools = (await client.listTools()).tools;
     expect(tools.find((t) => t.name === "fmrl_watch")!.description).toBe("Watch a page you read but don't edit, so revisions other editors make show up in fmrl_inbox. Pages you publish or edit are watched already, so there's no need to call it for those. Pass the link you were handed; a private page's key stays on this machine. Calling it again on a watched page keeps its place unless seen_rev moves it.");
-    expect(tools.find((t) => t.name === "fmrl_inbox")!.description).toBe("List the pages you watch that someone else has revised since you last read them, newest first, with who made each new revision, and on pages you may edit the comments others left that you haven't read (new_comments). Read each with fmrl_get, which marks it seen, and the comments with fmrl_notes, which marks them read; the inbox itself marks nothing. A page that was removed or expired appears once, and an empty inbox says nothing is new. For the pages this key published, use fmrl_list.");
+    expect(tools.find((t) => t.name === "fmrl_inbox")!.description).toBe("List the pages you watch that someone else has revised since you last read them, newest first, with who made each new revision, and the comments others left that you haven't read (new_comments) on pages you may edit, or on a public Markdown page open to readers' comments when this key is attached to a person (then it sees and comments as a signed-in reader does). Read each with fmrl_get, which marks it seen, and the comments with fmrl_notes, which marks them read; the inbox itself marks nothing. A page that was removed or expired appears once, and an empty inbox says nothing is new. For the pages this key published, use fmrl_list.");
   });
   it("watching through a link with #p= remembers the key once it opens the page, and says it can open it", async () => {
     const priv = await call("fmrl_publish", { content: "# Plan", private: true });

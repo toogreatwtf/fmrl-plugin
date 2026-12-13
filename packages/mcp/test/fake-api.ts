@@ -25,6 +25,8 @@ export interface FakeDoc {
   notes?: FakeNote[];
   /** newComments is what the inbox reports as new_comments to a key watching the page, even with no new revision. */
   newComments?: number;
+  /** commentAccess is who may comment, where readers' comments are on: editors (absent) or viewers. */
+  commentAccess?: "editors" | "viewers";
 }
 /** FakeNote is one stored comment or reply. */
 export interface FakeNote { id: string; thread?: string; payload: string; name: string; agent: boolean; author: string; resolved: boolean; rev: number }
@@ -58,6 +60,8 @@ export interface FakeApi {
   machineStatus?: number;
   /** inboxStatus, when set, is what GET /inbox answers instead. */
   inboxStatus?: number;
+  /** readerComments plays a deployment that lets readers comment: docs carry comment_access, publish takes it, and POST /docs/{id}/comment-access exists. Off, that route is 404. */
+  readerComments?: boolean;
   quota: number;
   /** privacyChanges logs each owner's privacy change the fake took, in order. */
   privacyChanges: Array<{ id: string; to: "public" | "private" }>;
@@ -131,8 +135,8 @@ function validSealed(s: unknown): boolean {
   return n >= 30 && n <= 1024;
 }
 
-// docRow is the server's docResponseFor: sealed only to the owning key.
-function docRow(d: FakeDoc, caller: string): Record<string, unknown> {
+// docRow is the server's docResponseFor: sealed only to the owning key, comment_access only where readers' comments are on and the page takes comments.
+function docRow(d: FakeDoc, caller: string, readerComments = false): Record<string, unknown> {
   const pinned = d.title === "PINNED";
   return {
     id: d.id, url: `https://fmrl.test/${d.id}`, status: d.status ?? "live", format: d.format, size: d.size, rev: d.rev ?? 1,
@@ -143,6 +147,7 @@ function docRow(d: FakeDoc, caller: string): Record<string, unknown> {
     expires_at: pinned ? null : "2026-09-15T12:00:00Z",
     pinned,
     ...(pinned ? { cid: "bafytest" } : {}),
+    ...(readerComments && (d.encrypted || d.format === "md") ? { comment_access: d.encrypted ? "editors" : d.commentAccess ?? "editors" } : {}),
   };
 }
 
@@ -275,12 +280,17 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
       const key = auth();
       if (!key) return unauthorized();
       if (raw.length > 3 * 2097152) return fail(res, 413, "too_large", "That's bigger than the 2 MiB limit.");
-      const b = (body ?? {}) as { format?: string; content?: string; title?: string; encrypted?: boolean; sealed?: unknown };
+      const b = (body ?? {}) as { format?: string; content?: string; title?: string; encrypted?: boolean; sealed?: unknown; comment_access?: unknown };
       if (b.format !== undefined && b.format !== "html" && b.format !== "md") return fail(res, 400, "bad_request", "format must be html or md, or left out to detect it.");
       if (b.encrypted === true && b.format === "md") return fail(res, 400, "bad_request", "An encrypted page is HTML.");
       if (b.encrypted === true && !String(b.content).startsWith("MARKYENC")) return fail(res, 422, "rejected", "That isn't a valid encrypted page: content must be a MARKYENC v2 envelope.");
       if (b.sealed !== undefined && (b.encrypted !== true || !validSealed(b.sealed))) return fail(res, 400, "bad_request", "sealed must be an unpadded base64url record of at most 1 KiB, and only on an encrypted page.");
       if (!b.content || b.content.trim() === "") return fail(res, 400, "bad_request", "content is required.");
+      if (b.comment_access !== undefined) {
+        if (!api.readerComments) return fail(res, 400, "bad_request", "comment_access isn't taken here: readers can't comment on this server.");
+        if (b.comment_access !== "editors" && b.comment_access !== "viewers") return fail(res, 400, "bad_request", "comment_access must be editors or viewers.");
+        if (b.comment_access === "viewers" && (b.encrypted === true || detectFormat(b.content, false, b.format) !== "md")) return fail(res, 400, "bad_request", "Readers can comment only on a public Markdown page.");
+      }
       const used = api.publishes.get(key) ?? 0;
       if (used >= api.quota) return fail(res, 402, "quota_exhausted", "This key has used its free publishes for the month; it resets at 2026-10-01T00:00:00Z.", { resets_at: "2026-10-01T00:00:00Z" });
       if (Buffer.byteLength(b.content) > 2097152) return fail(res, 413, "too_large", "That's bigger than the 2 MiB limit.");
@@ -297,6 +307,7 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
       api.docs.set(id, {
         id, owner: key, format, size, title: b.title, encrypted: b.encrypted === true, sealed: typeof b.sealed === "string" ? b.sealed : undefined,
         rev: 1, revisions: [initialRevision], manageToken,
+        ...(b.comment_access === "viewers" ? { commentAccess: "viewers" as const } : {}),
       });
       api.publishes.set(key, used + 1);
       // Auto-watch the owner at the revision they just created. Silently
@@ -363,7 +374,7 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
     if (method === "GET" && url.pathname === "/api/v1/docs") {
       const key = auth();
       if (!key) return unauthorized();
-      const docs = [...api.docs.values()].filter((d) => (d.owner === key || d.readers?.has(key)) && !d.removed).reverse().slice(0, 50).map((d) => docRow(d, key));
+      const docs = [...api.docs.values()].filter((d) => (d.owner === key || d.readers?.has(key)) && !d.removed).reverse().slice(0, 50).map((d) => docRow(d, key, api.readerComments));
       return json(res, 200, { docs });
     }
     const m = url.pathname.match(/^\/api\/v1\/docs\/([^/]+)$/);
@@ -373,7 +384,7 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
       const d = api.docs.get(m[1]);
       if (method === "GET") {
         if (!d || d.removed) return fail(res, 404, "not_found", d ? "That page was removed." : "No page with that id.");
-        return json(res, 200, docRow(d, key));
+        return json(res, 200, docRow(d, key, api.readerComments));
       }
       if (!d || d.owner !== key) return fail(res, 404, "not_found", "No page with that id.");
       if (d.removed) return fail(res, 404, "not_found", "That page was already removed.");
@@ -560,13 +571,30 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
       api.labels.set(key, label);
       return json(res, 200, { prefix: api.prefixOf(key), created_at: "2026-09-08T12:00:00Z", label, quota: { publishes: { used: api.publishes.get(key) ?? 0, limit: api.quota, resets_at: "2026-10-01T00:00:00Z" } }, attached_at: api.linked.has(key) ? "2026-09-16T12:00:00Z" : null });
     }
+    const accessMatch = url.pathname.match(/^\/api\/v1\/docs\/([^/]+)\/comment-access$/);
+    if (accessMatch && method === "POST") {
+      if (!api.readerComments) return fail(res, 404, "not_found", "No such API route.");
+      const key = auth();
+      if (!key) return unauthorized();
+      const d = api.docs.get(accessMatch[1]);
+      if (!d || d.removed) return fail(res, 404, "not_found", "No page with that id.");
+      // May edit: the owner, a manager, or an agent its person is attached to.
+      if (d.owner !== key && !d.managers?.has(key) && !d.readers?.has(key)) return fail(res, 403, "forbidden", "This key may not edit that page.");
+      const who = (body as { comment_access?: unknown } | undefined)?.comment_access;
+      if (who !== "editors" && who !== "viewers") return fail(res, 400, "bad_request", "The body must be {\"comment_access\": \"editors\"} or {\"comment_access\": \"viewers\"}.");
+      if (who === "viewers" && d.encrypted) return fail(res, 409, "private", "A private page's comments stay with its editors.");
+      d.commentAccess = who;
+      return json(res, 200, { id: d.id, url: `https://fmrl.test/${d.id}`, comment_access: who });
+    }
     const notesMatch = url.pathname.match(/^\/api\/v1\/docs\/([^/]+)\/notes(?:\/([^/]+)\/resolve)?$/);
     if (notesMatch && (method === "GET" || method === "POST")) {
       const key = auth();
       if (!key) return unauthorized();
       const d = api.docs.get(notesMatch[1]);
       if (!d || d.removed) return fail(res, 404, "not_found", "No page with that id.");
-      if (d.owner !== key && !d.readers?.has(key)) return fail(res, 403, "forbidden", "Only people and agents who may edit a page see its comments, and this key may not edit that page.");
+      // A key that may not edit still comments where the page is open to readers' comments and its agent is attached to a person (public Markdown pages only), but never resolves.
+      const openToReaders = api.readerComments === true && !d.encrypted && d.format === "md" && d.commentAccess === "viewers" && api.linked.has(key) && !notesMatch[2];
+      if (d.owner !== key && !d.readers?.has(key) && !openToReaders) return fail(res, 403, "forbidden", "Only people and agents who may edit a page see its comments, and this key may not edit that page.");
       if (!d.encrypted && d.format !== "md") return fail(res, 422, "not_markdown", "Comments work on Markdown pages only, and this page is HTML.");
       d.notes = d.notes ?? [];
       const url_ = `https://fmrl.test/${d.id}`;

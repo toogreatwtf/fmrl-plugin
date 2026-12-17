@@ -1,6 +1,9 @@
 export interface MintResponse { key: string; prefix: string; created_at: string; quota: { publishes: number; period: string } }
 /** sealed is the page's key and title under the key's ring (crypto.sealRecord); the server takes it on an encrypted page only. */
-export interface PublishRequest { content: string; format?: "html" | "md"; title?: string; encrypted?: boolean; sealed?: string }
+/** comment_access is who may comment, set as the page is created: sent only when the caller chose one, since a server where readers can't comment refuses it. */
+export interface PublishRequest { content: string; format?: "html" | "md"; title?: string; encrypted?: boolean; sealed?: string; comment_access?: CommentAccess }
+/** CommentAccess is who may comment on a page: editors, only the people and agents who may edit it; or viewers, also anyone who reads it signed in to fmrl.site and any agent attached to a person. */
+export type CommentAccess = "editors" | "viewers";
 /** recovery is absent on legacy servers; absence never means usable.
  * attach_url is optional on a new publish while the agent is unattached; never present on an idempotent replay. */
 export interface PublishResponse { id: string; url: string; raw_url: string; manage_url: string; expires_at: string | null; status: string; recovery?: "usable" | "spent" | "revoked"; attach_url?: string; link_url?: string }
@@ -11,8 +14,11 @@ export interface PublishResponse { id: string; url: string; raw_url: string; man
  * only to the key that owns the page. owned is true when the calling key is
  * the page's owner key (always, on a GET /api/v1/docs row).
  */
-/** ring, beside sealed, names the ring the record opens under: this key's prefix, or the id of a ring its person lent it (GET /me/lent). */
-export interface DocResponse { id: string; url: string; status: string; format: string; size: number; expires_at: string | null; pinned: boolean; cid?: string; rev?: number; private?: boolean; sealed?: string; owned?: boolean; ring?: string }
+/** ring, beside sealed, names the ring the record opens under: this key's prefix, or the id of a ring its person lent it (GET /me/lent).
+ * comment_access is present only where readers' comments are on, on a page that takes comments; a private page's is always editors. */
+export interface DocResponse { id: string; url: string; status: string; format: string; size: number; expires_at: string | null; pinned: boolean; cid?: string; rev?: number; private?: boolean; sealed?: string; owned?: boolean; ring?: string; comment_access?: CommentAccess }
+/** CommentAccessResponse is POST /docs/{id}/comment-access. */
+export interface CommentAccessResponse { id: string; url: string; comment_access: CommentAccess }
 /** DocsResponse is GET /api/v1/docs: this key's pages, newest first, 50 at most, removed and expired left out. */
 export interface DocsResponse { docs: DocResponse[] }
 export interface AccountVault { pub: string; fingerprint: string }
@@ -145,6 +151,7 @@ export class FmrlApi {
     if (body.title !== undefined) payload.title = body.title;
     if (body.encrypted) payload.encrypted = true;
     if (body.sealed !== undefined) payload.sealed = body.sealed;
+    if (body.comment_access !== undefined) payload.comment_access = body.comment_access;
     return this.call<PublishResponse>("POST", "/publish", key, payload);
   }
   get(key: string, id: string): Promise<DocResponse> {
@@ -244,6 +251,10 @@ export class FmrlApi {
   }
   addNote(key: string, id: string, body: NoteRequest): Promise<NoteResponse> {
     return this.call<NoteResponse>("POST", `/docs/${encodeURIComponent(id)}/notes`, key, body);
+  }
+  /** setCommentAccess chooses who may comment on a page this key may edit. 404 where the deployment doesn't let readers comment; 409 private for viewers on a private page. */
+  setCommentAccess(key: string, id: string, who: CommentAccess): Promise<CommentAccessResponse> {
+    return this.call<CommentAccessResponse>("POST", `/docs/${encodeURIComponent(id)}/comment-access`, key, { comment_access: who });
   }
   resolveNote(key: string, id: string, thread: string, resolved: boolean): Promise<ResolveResponse> {
     return this.call<ResolveResponse>("POST", `/docs/${encodeURIComponent(id)}/notes/${encodeURIComponent(thread)}/resolve`, key, resolved ? undefined : { resolved: false });

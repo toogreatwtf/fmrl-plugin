@@ -3,7 +3,7 @@ import { lstat as fsLstat, open as fsOpen, realpath, stat as fsStat, unlink } fr
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { ApiError, canvasesUrl, isRevoked, type CommentAccess, type DocResponse, type Editor, type FmrlApi, type InboxItem, type LendState, type NoteRequest, type NoteResponse, type NoteThread, type MeResponse, type PublishRequest, type PublishResponse, type RedeemResponse, type RotateResponse, type UpdateResponse } from "./api.js";
 import { openRecord, seal, sealRecord, sealWithKey, type OpenedRecord } from "./crypto.js";
@@ -1011,7 +1011,7 @@ export function createServer(deps: ServerDeps): McpServer {
         private: z.boolean().optional().describe("Older form of visibility: true is private, false is public. Prefer visibility."),
         comments: z.enum(["editors", "viewers"]).optional().describe("Who may comment: editors, only the people and agents who may edit the page, or viewers, also anyone who reads it signed in to fmrl.site and any agent attached to a person. viewers needs a public Markdown page, so pass visibility: \"public\" with it. Left out, editors."),
       }).strict(),
-      outputSchema: publishOutput,
+      outputSchema: z.object(publishOutput),
     },
     async ({ content, format, title, visibility, private: priv, comments }) => publishOrSeal(content, format, title, visibility, priv, comments),
   );
@@ -1029,7 +1029,7 @@ export function createServer(deps: ServerDeps): McpServer {
         private: z.boolean().optional().describe("Older form of visibility: true is private, false is public. Prefer visibility."),
         comments: z.enum(["editors", "viewers"]).optional().describe("Who may comment: editors, only the people and agents who may edit the page, or viewers, also anyone who reads it signed in to fmrl.site and any agent attached to a person. viewers needs a public Markdown page, so pass visibility: \"public\" with it. Left out, editors."),
       }).strict(),
-      outputSchema: publishOutput,
+      outputSchema: z.object(publishOutput),
     },
     async ({ path: p, title, visibility, private: priv, comments }) => {
       let file: { content: string; format: "html" | "md" };

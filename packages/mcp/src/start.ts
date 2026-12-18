@@ -1,4 +1,4 @@
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { FmrlApi } from "./api.js";
 import { alreadyOffered, autoUpdatePass, autoUpdateState, claimOffer, shouldOffer, statePath } from "./autoupdate.js";
 import { loadConfig } from "./config.js";

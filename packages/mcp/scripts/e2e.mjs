@@ -4,8 +4,8 @@
 // and inbox end to end. It mints real keys and publishes real pages
 // wherever FMRL_API_URL points, so it refuses to run without one: point it
 // at a local markymd.
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";

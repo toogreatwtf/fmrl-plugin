@@ -2,13 +2,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { checkFixtures } from '../scripts/check-fixtures.mjs';
 const revision = '1234567890abcdef1234567890abcdef12345678';
 const local = Buffer.from('[{"case":"<code>&quot;</code>"}]');
-const options = () => ({ token: 'test-only-token', revision, readFixture: () => local, log: vi.fn(), fetchImpl: vi.fn(async () => new Response(local)) });
+const files = { 'heading-ids.json': { source: 'testdata/heading-ids.json' }, 'canvas-parity.json': { source: 'testdata/canvas-parity.json' } };
+const options = () => ({ token: 'test-only-token', repository: 'example/upstream', revision, files, readFixture: () => local, log: vi.fn(), fetchImpl: vi.fn(async () => new Response(local)) });
 describe('immutable upstream fixture comparison', () => {
   it('compares both raw fixture files against the recorded commit, never moving main', async () => {
     const opts = options();
     await checkFixtures(opts);
     expect(opts.fetchImpl).toHaveBeenCalledTimes(2);
-    for (const [url] of opts.fetchImpl.mock.calls as unknown as [string][]) expect(url).toContain(`?ref=${revision}`);
+    for (const [url] of opts.fetchImpl.mock.calls as unknown as [string][]) expect(url).toMatch(new RegExp(`/repos/example/upstream/contents/testdata/[a-z-]+\\.json\\?ref=${revision}$`));
   });
   it('fails on unexpected byte drift', async () => {
     const opts = options(); opts.fetchImpl.mockResolvedValue(new Response('drift'));

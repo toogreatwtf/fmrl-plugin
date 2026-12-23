@@ -109,7 +109,7 @@ describe("statusText", () => {
       );
     });
     it("names a preview host by its base URL", () => {
-      expect(lines({ ...base, baseUrl: "https://markymd-pr-9.a.run.app", network: { api: { kind: "no_key", ms: 1 }, npm: { kind: "latest", version: "0.14.0" } } })[4]).toMatch(/^https:\/\/markymd-pr-9\.a\.run\.app: reachable/);
+      expect(lines({ ...base, baseUrl: "https://preview-9.example.com", network: { api: { kind: "no_key", ms: 1 }, npm: { kind: "latest", version: "0.14.0" } } })[4]).toMatch(/^https:\/\/preview-9\.example\.com: reachable/);
     });
   });
 });

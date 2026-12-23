@@ -13,6 +13,6 @@ Open pull requests as drafts and mark them ready when `npm test` in `packages/mc
 
 - `packages/mcp`: the fmrl-mcp server, published to npm. Its `README.md` is the npm page; keep it the same as the root README.
 - `plugins/fmrl`: the Claude Code and Cursor plugin, which runs a pinned fmrl-mcp.
-- `plugins/fmrl-chatgpt` is the package for OpenAI's plugin directory: the hosted connector at `https://fmrl.site/mcp` (public pages only) with its own share skill, nothing run locally. `packages/mcp/scripts/pack-chatgpt.sh` zips it for the portal, and `test/chatgpt-package.test.ts` holds it to the portal's limits; its README lists what is filled in on the portal instead.
+- `plugins/fmrl-chatgpt` is the package for OpenAI's plugin directory: the hosted connector at `https://fmrl.site/mcp` (public pages only) with its own share skill, nothing run locally. `packages/mcp/scripts/pack-chatgpt.sh` zips it for the portal, and `test/chatgpt-package.test.ts` holds it to the portal's limits.
 
 Releasing is in [RELEASING.md](RELEASING.md).

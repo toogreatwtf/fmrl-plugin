@@ -13,7 +13,7 @@ import { looksLikeHTML, toHTML } from "./markdown.js";
  * reads as a placeholder (ends in EXAMPLE, spells out a stand-in word like
  * "your" or "here", or is one character repeated) is let through, as docs and tutorials are full of those. It is a
  * backstop for common kinds, not a promise that nothing secret goes out. HTML is scanned as written and as its text
- * reads. The patterns and rules match markymd's internal/scan/secrets.go, which checks every public save again.
+ * reads. fmrl.site checks every public save again.
  */
 const PATTERNS: Array<{ kind: string; re: RegExp }> = [
   { kind: "a private key block", re: /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/ },
@@ -37,7 +37,7 @@ const PLACEHOLDER_WORD = /^(?:your|here|placeholder|redacted|example|dummy|sampl
 /**
  * placeholder is true for a match that is a documentation stand-in, not a key: AKIAIOSFODNN7EXAMPLE, sk-proj-xxxx…,
  * ghp_000…. A stand-in is one character over and over, or spells out that it is one; a real token can be all letters
- * (about one AWS key id in thirty is), so a missing digit proves nothing. Mirrors markymd's scan.placeholderToken.
+ * (about one AWS key id in thirty is), so a missing digit proves nothing.
  */
 function placeholder(match: string): boolean {
   if (/EXAMPLE$/i.test(match)) return true;

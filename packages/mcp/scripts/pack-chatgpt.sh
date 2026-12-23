@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 # Zip plugins/fmrl-chatgpt for OpenAI's plugin portal, plugin.json at the
-# archive root, README left out (it is notes for us, not the listing).
+# archive root, README left out.
 set -eu
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 src="$root/plugins/fmrl-chatgpt"

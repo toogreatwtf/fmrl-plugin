@@ -48,10 +48,9 @@ export async function openEnvelope(envelope: string, opts: { key: string }): Pro
 // base64url characters) kept beside the API key in credentials.json and
 // handed to a browser only in the fragment of a link (#r=). The wire form is
 // base64url(nonce[12] || AES-256-GCM(ring, nonce, JSON {"k","t"})), unpadded,
-// no additional data, at most 1024 bytes decoded: the shape markymd's
-// internal/crypto/sealed.go validates and static/fmrl.js seals and opens.
-// test/fixtures/sealed.json is a byte-for-byte copy of the server's
-// internal/crypto/testdata/sealed.json, and all three open it.
+// no additional data, at most 1024 bytes decoded. The server checks that
+// shape, and fmrl.site's browser code seals and opens the same one;
+// test/fixtures/sealed.json is shared by all three.
 
 /** MAX_SEALED_RECORD is the server's crypto.MaxSealedRecord: a record's decoded size, at most. */
 export const MAX_SEALED_RECORD = 1024;

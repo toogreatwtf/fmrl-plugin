@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { createRequire } from 'node:module';
 
-// Built from markymd's public renderer. Only code text enters this local lexer.
+// Built from the renderer public pages use. Only code text enters this local lexer.
 // wasmSHA256 covers the compressed canvas.wasm.gz bytes (not the module).
 export const canvasAssets: {css: string; copyJS: string; wasmSHA256: string; runtimeSHA256?: string} =
   JSON.parse(readFileSync(new URL('./vendor/canvas-assets.json', import.meta.url), 'utf8'));

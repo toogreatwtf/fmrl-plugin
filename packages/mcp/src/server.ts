@@ -184,7 +184,7 @@ function absolutePath(p: string, what: string): string {
 
 /**
  * resolveVisibility turns a publish's arguments into private or public.
- * Private is the default (#30): a page goes out in the clear only when the
+ * Private is the default: a page goes out in the clear only when the
  * caller says so, with visibility "public" or, from older callers, private:
  * false. Both given and disagreeing is refused rather than guessed.
  */
@@ -651,7 +651,7 @@ function sameMachine(a: string, b: string): boolean {
   return clean(a) === clean(b);
 }
 
-/** attachText is fmrl_attach's answer, per the attach command mockups (markymd #355): the link, the code to compare and how long it lasts; or, already attached, that there is nothing to do, or that the account now shows the machine (markymd #358). */
+/** attachText is fmrl_attach's answer: the link, the code to compare and how long it lasts; or, already attached, that there is nothing to do, or that the account now shows the machine. */
 export function attachText(a: { attached: boolean; machine?: string; attach_url?: string; code?: string; attached_at?: string; canvases_url?: string; renamed?: boolean }, machine: string): string {
   const on = a.machine || machine;
   const who = on ? `this agent on ${on}` : "this agent";
@@ -1809,7 +1809,7 @@ export function createServer(deps: ServerDeps): McpServer {
           if (typeof me.attached_at === "string" && me.attached_at) {
             const done = { attached: true, attached_at: me.attached_at, ...(me.attached_via ? { attached_via: me.attached_via } : {}), canvases_url: canvasesUrl(me, api.viewerBase) };
             // Attached before it could say where it runs, or the person named another machine: name it, so their
-            // account tells this agent from others of the same name (markymd #358). A name the person didn't give
+            // account tells this agent from others of the same name. A name the person didn't give
             // never replaces one the agent already has.
             const stored = typeof me.machine === "string" ? me.machine : "";
             const wanted = machine?.trim() ? sameMachine(stored, name) ? undefined : name : stored ? undefined : name;
@@ -1819,7 +1819,7 @@ export function createServer(deps: ServerDeps): McpServer {
               return { ...done, machine: typeof set?.machine === "string" && set.machine ? set.machine : wanted, renamed: true };
             } catch (e) {
               if (isRevoked(e)) throw e;
-              // A server from before #358 has no such route; there, as on any other failure, attached is still the answer.
+              // An older server has no such route; there, as on any other failure, attached is still the answer.
               if (e instanceof ApiError && e.status === 404) return { ...done, ...(stored ? { machine: stored } : {}) };
               return { ...done, ...(stored ? { machine: stored } : {}), renamed: false };
             }

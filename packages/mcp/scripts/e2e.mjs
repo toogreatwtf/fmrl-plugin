@@ -3,7 +3,7 @@
 // separate keys — publish (public, private, named), read, list, edit, watch
 // and inbox end to end. It mints real keys and publishes real pages
 // wherever FMRL_API_URL points, so it refuses to run without one: point it
-// at a local markymd.
+// at a local server.
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { mkdtempSync, writeFileSync } from "node:fs";

@@ -4,8 +4,7 @@ import { canvasAssets } from "../src/highlight.js";
 import { toHTML, wrapDocument } from "../src/markdown.js";
 import { commentsShow, MAX_QUOTE, noteData, openNote, PageText, QuoteError, sealNote } from "../src/notes.js";
 
-// fixtures/text-index.json is a copy of markymd's
-// internal/annotate/testdata/text-index.json: a page body and the text
+// fixtures/text-index.json is shared with the server: a page body and the text
 // fmrl.site's viewer indexes from it in the browser. Comments on a private
 // page are placed by this plugin and drawn by the viewer, so the two must
 // count every character the same.
@@ -27,7 +26,7 @@ const refusal = (f: () => unknown): QuoteError => {
 
 describe("the page's text, as the viewer indexes it", () => {
   // A public page's viewer serves the page with its frame script and a line
-  // break before </body>, as markymd's annotate.WrapDocument does.
+  // break before </body>.
   const publicPage = (html: string) => html.replace(/<\/body>(?![\s\S]*<\/body>)/, "<script>frame</script>\n</body>");
   for (const c of textCases) {
     it(c.name, () => {

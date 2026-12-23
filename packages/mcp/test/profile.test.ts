@@ -238,8 +238,7 @@ describe("readProfile, ids that are Object.prototype names", () => {
   });
 });
 
-// fixtures/profile-maps.json is a byte-for-byte copy of markymd's
-// internal/render/testdata/profile-maps.json, the cases fmrl.site's browser
+// fixtures/profile-maps.json is shared with the server: the cases fmrl.site's browser
 // section map (fmrlReadProfile) passes. This reader returns no unclaimed
 // list and no anchors, and its own shape, so only which heading each
 // section claims, and which sections are missing, are compared — after the

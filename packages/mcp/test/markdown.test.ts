@@ -2,9 +2,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { documentTitle, firstHeading, looksLikeHTML, readSource, toHTML, wrapDocument } from "../src/markdown.js";
 
-// fixtures/profile-fences.json is a byte-for-byte copy of markymd's
-// internal/render/testdata/profile-fences.json: the same cases the server's
-// Go renderer passes, so the plugin's Markdown renderer writes the identical
+// fixtures/profile-fences.json holds the same cases the server's
+// renderer passes, so the plugin's Markdown renderer writes the identical
 // inert script for a ```fmrl-profile fence. Read synchronously (not a JSON
 // import attribute, which this repo's vitest/tsconfig setup rejects) so each
 // case can still become its own named `it`.
@@ -12,8 +11,7 @@ const profileCases = JSON.parse(
   readFileSync(new URL("./fixtures/profile-fences.json", import.meta.url), "utf8"),
 ) as { name: string; md: string; script: string | null }[];
 
-// fixtures/heading-ids.json is a byte-for-byte copy of markymd's
-// internal/render/testdata/heading-ids.json: the server's Go renderer and
+// fixtures/heading-ids.json is shared with the server: its renderer and
 // fmrl.site's browser renderer give every heading the same id, so the
 // viewer's shape ring can jump to a section of a page this plugin rendered.
 const headingCases = JSON.parse(

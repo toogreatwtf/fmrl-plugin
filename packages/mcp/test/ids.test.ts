@@ -10,7 +10,7 @@ describe("parseDocId", () => {
     expect(parseDocId("https://fmrl.site/8apmpes8t6pk")).toBe("8apmpes8t6pk");
     expect(parseDocId("https://fmrl.site/8apmpes8t6pk/raw")).toBe("8apmpes8t6pk");
     expect(parseDocId("https://fmrl.site/manage/8apmpes8t6pk#k=abc")).toBe("8apmpes8t6pk");
-    expect(parseDocId("https://markymd-pr-27-x.a.run.app/8apmpes8t6pk?x=1")).toBe("8apmpes8t6pk");
+    expect(parseDocId("https://preview-27.example.com/8apmpes8t6pk?x=1")).toBe("8apmpes8t6pk");
   });
   it("rejects anything else", () => {
     for (const bad of ["", "abc", "8APMPES8T6PK", "https://fmrl.site/", "https://fmrl.site/about", "not a url or id"]) {
@@ -74,7 +74,7 @@ describe("parsePageRef", () => {
 });
 
 describe("parsePageRef and a reserved slug", () => {
-  // A fmrl.site link also carries the house pages internal/reserved serves
+  // A fmrl.site link also carries the house pages it serves
   // at short ids: 4-11 characters of the doc alphabet, never 12 (a minted
   // id is always 12, so the namespaces never meet). h4ndrv is the
   // handoff-review starter profile.
@@ -99,7 +99,7 @@ describe("parsePageRef and a reserved slug", () => {
   });
 
   it("takes a slug from the configured base's host too, as a preview serves the same house pages", () => {
-    const base = "https://markymd-pr-27-x.a.run.app";
+    const base = "https://preview-27.example.com";
     expect(parsePageRef(`${base}/h4ndrv`, { base })).toEqual({ id: "h4ndrv" });
     expect(parsePageRef("https://fmrl.test/h4ndrv/raw", { base: "https://fmrl.test/" })).toEqual({ id: "h4ndrv" });
     expect(parsePageRef("https://fmrl.site/h4ndrv", { base })).toEqual({ id: "h4ndrv" });

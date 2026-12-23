@@ -1,16 +1,6 @@
-# Tags a published fmrl-mcp version as v<version> and writes its GitHub
-# Release, with notes from .github/scripts/release-notes.sh (the PRs that
-# touched packages/mcp since the previous version).
-#
-# release.yml calls this after an approved publish, so each new version gets
-# its tag and release on its own. It can also be run by hand from the
-# Actions tab with a version, to tag one that was published before this
-# workflow existed.
-#
-# The tag goes on the commit npm recorded for that publish (the version's
-# gitHead), not on whatever main is now, so a tag always names the code that
-# was shipped. A version that already has a release is left alone, and an
-# existing tag is never moved.
+# Tags a published fmrl-mcp version on the commit npm recorded for it and
+# writes its GitHub Release. release.yml calls this after a publish; it can
+# also be run by hand with a version. An existing tag is never moved.
 name: tag release
 
 on:
@@ -72,8 +62,7 @@ jobs:
             echo "${tag} already points at ${existing}, but npm says ${VERSION} came from ${sha}; leaving the tag and not writing a release." >&2
             exit 1
           fi
-          # An early version published by hand may have no commit on npm;
-          # an existing tag for it is the record then.
+          # With no commit on npm, go by an existing tag.
           sha="${sha:-$existing}"
           if [ -z "$sha" ]; then
             echo "npm recorded no commit for fmrl-mcp@${VERSION} and there is no ${tag} tag; not tagging." >&2
@@ -86,8 +75,7 @@ jobs:
 
           .github/scripts/release-notes.sh "$VERSION" "$sha" > "$RUNNER_TEMP/notes.md"
 
-          # Only the highest version on npm is marked latest, so tagging an
-          # old version by hand doesn't push the newest one down the list.
+          # Only the highest version on npm is marked latest.
           highest="$(jq -r '.versions | keys[]' <<<"$packument" | sort -V | tail -n1)"
           latest=false
           if [ "$highest" = "$VERSION" ]; then latest=true; fi

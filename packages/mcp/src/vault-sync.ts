@@ -133,7 +133,7 @@ export class VaultSync {
         } catch (e) {
           if (!(e instanceof ApiError) || e.status !== 400 || e.code !== "ring_ownership") throw e;
           refused = true;
-          // PR1 rejects atomically. Isolate each member once, never repeat a
+          // The server refuses a batch whole. Isolate each member once, never repeat a
           // refused singleton or retry an operational/network failure.
           if (batch.length > 1) for (const row of batch) await upload([row]);
         }

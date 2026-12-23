@@ -3,10 +3,9 @@ import { PAGE_KEY_SHAPE } from "./crypto.js";
 /** ID is a minted page id: 12 characters of the doc alphabet (lowercase Crockford base32). */
 const ID = /^[0-9abcdefghjkmnpqrstvwxyz]{12}$/;
 /**
- * SLUG is a house page's id — the pages fmrl.site carries in the binary and
- * serves at short ids, like h4ndrv (the handoff-review starter profile) or
- * q7m2xk (the demo page): 4 to 11 characters of the same alphabet. A minted
- * id is always 12, so the two namespaces never meet (markymd internal/reserved).
+ * SLUG is a house page's id: one of fmrl.site's own pages at a short id, like
+ * h4ndrv (the handoff-review starter profile), 4 to 11 characters of the same
+ * alphabet. A minted id is always 12, so the two never meet.
  */
 const SLUG = /^[0-9abcdefghjkmnpqrstvwxyz]{4,11}$/;
 /** MANAGE_TOKEN_SHAPE is a manage link's token: 22 base64url characters. */

@@ -20,8 +20,7 @@ export const PROFILE_TYPE = "application/fmrl-profile+json";
 
 /**
  * profileScript is a fmrl-profile fence as the server's render.CanvasHTML and
- * static/fmrl.js write it (test/fixtures/profile-fences.json, copied from
- * markymd): the body with "<" as \u003c, so no body can close the script.
+ * static/fmrl.js write it (test/fixtures/profile-fences.json): the body with "<" as \u003c, so no body can close the script.
  * marked has already read CRLF as LF and dropped the final newline.
  */
 export function profileScript(text: string): string {
@@ -74,8 +73,8 @@ const md = new Marked({
       }
       return `<pre><code${lang ? ` class="language-${escapeHTML(lang)}"` : ""}>${html}</code></pre>\n`;
     },
-    // Every heading gets the id markymd's Go renderer and static/fmrl.js give
-    // it (test/fixtures/heading-ids.json, copied from markymd): the slug of
+    // Every heading gets the id fmrl.site gives it on a public page
+    // (test/fixtures/heading-ids.json): the slug of
     // its plain text, "section" when that is empty, -1, -2 on a repeat. The
     // viewer's shape ring jumps to it.
     heading(token: Tokens.Heading) {

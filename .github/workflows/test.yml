@@ -1,7 +1,4 @@
-# The test suite as a PR check. The MCP server's tests are the merge gate
-# (.coderabbit.yaml: mark ready when `npm test` in packages/mcp is green),
-# so run them where the merge button can see them, on the two Node lines
-# package.json's engines admit (>=20).
+# The test suite, on every PR and on main.
 name: test
 
 on:
@@ -47,21 +44,20 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - name: Report private upstream check availability
+      - name: Is the upstream check available?
         id: upstream-access
         env:
-          MARKYMD_FIXTURES_TOKEN: ${{ secrets.MARKYMD_FIXTURES_TOKEN }}
+          UPSTREAM_FIXTURES_TOKEN: ${{ secrets.UPSTREAM_FIXTURES_TOKEN }}
         run: |
-          if [ -n "$MARKYMD_FIXTURES_TOKEN" ]; then
+          if [ -n "$UPSTREAM_FIXTURES_TOKEN" ]; then
             echo "available=true" >> "$GITHUB_OUTPUT"
           else
             echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Upstream fixture comparison skipped: read-only MARKYMD_FIXTURES_TOKEN is not configured. This is not a parity pass."
-            echo "Upstream fixture comparison **not run**: MARKYMD_FIXTURES_TOKEN is unavailable. Run the strict check with private upstream access before merging renderer changes." >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::Upstream fixture comparison skipped. Maintainers run it when the renderer changes."
           fi
-      - name: Compare both fixture copies with the recorded markymd commit
+      - name: Compare the fixtures with the recorded upstream commit
         if: steps.upstream-access.outputs.available == 'true'
         working-directory: packages/mcp
         env:
-          MARKYMD_FIXTURES_TOKEN: ${{ secrets.MARKYMD_FIXTURES_TOKEN }}
+          UPSTREAM_FIXTURES_TOKEN: ${{ secrets.UPSTREAM_FIXTURES_TOKEN }}
         run: npm run check:fixtures

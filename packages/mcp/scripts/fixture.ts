@@ -1,8 +1,7 @@
 // Prints the plugin's envelope for the shared interop fixture. Run with
 // `npx tsx scripts/fixture.ts` (or build and run dist), paste the output into
-// test/fixtures/v2.json's "js" block and into the server repo's
-// internal/crypto/testdata/v2.json. Both files must keep the same plaintext
-// and key.
+// test/fixtures/v2.json's "js" block and into the server's copy of it. Both
+// files must keep the same plaintext and key.
 import { readFile } from "node:fs/promises";
 
 const fx = JSON.parse(await readFile(new URL("../test/fixtures/v2.json", import.meta.url), "utf8")) as { plaintext: string; key: string };

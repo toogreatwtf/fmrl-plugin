@@ -68,7 +68,7 @@ describe("secretKinds", () => {
   it("still finds a real-shaped key on a line that also has a placeholder", () => {
     expect(secretKinds(`example: AKIAIOSFODNN7EXAMPLE\nreal: AKIAQ7RZ3MXK5T2WB9PD`)).toEqual(["an AWS access key"]);
   });
-  it("finds a key that markup splits, as the page reads (markymd's SecretKindsHTML)", () => {
+  it("finds a key that markup splits, as the page reads", () => {
     expect(secretKinds(`<pre><span class="t">ghp</span><span>_${T(36)}</span></pre>`)).toEqual(["a GitHub token"]);
     expect(secretKinds(`<code>ghp&#95;${T(36)}</code>`)).toEqual(["a GitHub token"]);
     expect(secretKinds(`<p>AKIA<!-- -->Q7RZ3MXK5T2WB9PD</p>`)).toEqual(["an AWS access key"]);

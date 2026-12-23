@@ -3,10 +3,9 @@ import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { MAX_SEALED_RECORD, isRing, newRing, openRecord, sealRecord } from "../src/crypto.js";
 
-// fixtures/sealed.json is a byte-for-byte copy of markymd's
-// internal/crypto/testdata/sealed.json, sealed by Go. The browser's fmrl.js
-// opens the same file under Node from markymd's go test, and this opens it
-// with the plugin's code. Never regenerate it here: the point is three
+// fixtures/sealed.json is shared with the server, which sealed it. The
+// browser's fmrl.js opens the same file, and this opens it with the plugin's
+// code. Never regenerate it here: the point is three
 // sealers opening one file.
 const fixture = async () => JSON.parse(await readFile(new URL("./fixtures/sealed.json", import.meta.url), "utf8")) as {
   ring: string; record: { k: string; t: string }; sealed: string;
@@ -38,7 +37,7 @@ describe("sealed records", () => {
   });
   it("seals the layout Go opens: nonce, ciphertext, tag, unpadded base64url, no additional data", async () => {
     // Opened with node:crypto rather than the plugin's own openRecord, the
-    // way internal/crypto.OpenRecord reads it: raw[:12] is the nonce, the
+    // way the server reads it: raw[:12] is the nonce, the
     // last 16 bytes are the tag.
     const fx = await fixture();
     const raw = Buffer.from(await sealRecord(fx.ring, fx.record.k, fx.record.t), "base64url");

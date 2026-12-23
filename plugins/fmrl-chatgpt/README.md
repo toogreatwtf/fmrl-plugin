@@ -19,10 +19,3 @@ packages/mcp/scripts/pack-chatgpt.sh
 ```
 
 It writes `fmrl-chatgpt-<version>.zip` with `plugin.json` at the archive root. Bump `version` in `plugin.json` before each resubmission; the portal refuses an unchanged version.
-
-## Filled in on the portal, not here
-
-- The demo recording URL and the reviewer test account. Credentials never go in the ZIP.
-- A justification for each tool's read-only, open-world and destructive hints, after the portal's tool scan.
-- Countries, if the listing should be limited.
-- Domain verification: the portal's token is served at `https://fmrl.site/.well-known/openai-apps-challenge` once `OPENAI_APPS_CHALLENGE` is set in the deployment.

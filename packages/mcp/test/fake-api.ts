@@ -56,7 +56,7 @@ export interface FakeApi {
   labels: Map<string, string>;
   /** machines holds each attached key's machine name (PUT /me/machine); GET /me reports it as machine. */
   machines: Map<string, string>;
-  /** machineStatus, when set, is what PUT /me/machine answers instead (404 plays a server from before markymd #358). */
+  /** machineStatus, when set, is what PUT /me/machine answers instead (404 plays an older server). */
   machineStatus?: number;
   /** inboxStatus, when set, is what GET /inbox answers instead. */
   inboxStatus?: number;
@@ -404,7 +404,7 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
       const ub = (body ?? {}) as { format?: string; content?: string; title?: string; encrypted?: unknown; base_rev?: unknown; change_privacy?: unknown; sealed?: unknown };
       if (ub.format !== undefined && ub.format !== "html" && ub.format !== "md") return fail(res, 400, "bad_request", "format must be html or md, or left out to detect it.");
       let wasEncrypted = d.encrypted === true;
-      // The owner's change of privacy (markymd #346): owner only, never on a kept page, and only to the other privacy.
+      // The owner's change of privacy: owner only, never on a kept page, and only to the other privacy.
       const changing = ub.change_privacy === true;
       if (changing) {
         if (d.owner !== key) return fail(res, 403, "forbidden", "Only the page's owner can change who can read it.");
@@ -488,7 +488,7 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
       for (const { prefix, box } of boxes) api.ringBoxes.set(prefix, box);
       return json(res, 200, { stored: boxes.length });
     }
-    // Lending (markymd #405): a ten-minute link the person opens to lend this agent their rings, its state, and the rings lent.
+    // Lending: a ten-minute link the person opens to lend this agent their rings, its state, and the rings lent.
     if (url.pathname === "/api/v1/me/lend" || url.pathname === "/api/v1/me/lent") {
       const key = auth();
       if (!key) return unauthorized();
@@ -510,7 +510,7 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
         return json(res, 201, { url: link.url, expires_at: link.expires_at });
       }
     }
-    // The attach command (markymd #355): a ten-minute link naming the machine and its code, attached or not.
+    // The attach command: a ten-minute link naming the machine and its code, attached or not.
     if (method === "POST" && url.pathname === "/api/v1/me/attach") {
       const key = auth();
       if (!key) return unauthorized();
@@ -519,7 +519,7 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
       const cleaned = typeof machine === "string" ? machine.trim().replace(/\s+/g, " ").slice(0, 40) : "";
       return json(res, 201, { url: `${api.baseUrl}/c/attachcmd${api.prefixOf(key).slice(5)}`, expires_at: new Date(Date.now() + 600000).toISOString(), code: "K7Q-4MZ", ...(cleaned ? { machine: cleaned } : {}) });
     }
-    // Naming an attached agent's machine (markymd #358): cleaned as the attach link's, refused while unattached.
+    // Naming an attached agent's machine: cleaned as the attach link's, refused while unattached.
     if (method === "PUT" && url.pathname === "/api/v1/me/machine") {
       const key = auth();
       if (!key) return unauthorized();

@@ -9,8 +9,8 @@ export type CommentAccess = "editors" | "viewers";
 export interface PublishResponse { id: string; url: string; raw_url: string; manage_url: string; expires_at: string | null; status: string; recovery?: "usable" | "spent" | "revoked"; attach_url?: string; link_url?: string }
 /**
  * DocResponse is a page as GET /api/v1/docs/{id} and each GET /api/v1/docs row
- * describe it. rev and private come from servers with sealed records
- * (markymd #71); sealed is present only on a private page that has one, and
+ * describe it. rev and private come from servers with sealed records;
+ * sealed is present only on a private page that has one, and
  * only to the key that owns the page. owned is true when the calling key is
  * the page's owner key (always, on a GET /api/v1/docs row).
  */
@@ -27,8 +27,8 @@ export interface RingBoxInput { prefix: string; box: string }
 /** Transitional fields stay distinct: linked_at/link_url describe the legacy browser flow.
  * attached_at is when the agent attached to its person, or null. attach_url is optional on GET /me and absent on PATCH.
  * attached_via (account or browser) says where an attached agent's canvases show; canvases_url opens them. A server
- * older than both sends neither. machine is the machine the agent runs on, once it has said (markymd #358). */
-/** AttachResponse is POST /me/attach: a link, its expiry, the code the page shows beside it and the machine it names. A server from before markymd #355 answers url and expires_at only. */
+ * older than both sends neither. machine is the machine the agent runs on, once it has said. */
+/** AttachResponse is POST /me/attach: a link, its expiry, the code the page shows beside it and the machine it names. An older server answers url and expires_at only. */
 /** LendLink is a one-time link, good for ten minutes, that asks the person this key's agent is attached to for their private pages. */
 export interface LendLink { url: string; expires_at: string }
 /** LendState is where the agent's lend link stands; lent is whether the person has lent to it since its current attachment, whatever the link's state. */
@@ -53,7 +53,7 @@ export interface Editor { kind: "key" | "session" | "human" | "manage" | "anonym
 export interface RevisionContent { rev: number; at: string; size: number; sha256: string; title: string; source: string; format: "html" | "md"; content: string; editor: Editor }
 /** RevisionMeta is one row of a page's revision list, without the body. */
 export interface RevisionMeta { rev: number; at: string; size: number; sha256: string; title: string; source: string; editor: Editor }
-/** UpdateResponse mirrors the server's updateResponse (internal/handler/api_revisions.go). */
+/** UpdateResponse is what saving a new revision answers. */
 export interface UpdateResponse { id: string; url: string; rev: number; expires_at: string | null; status: string; watching: boolean }
 /** WatchResponse is what watching, unwatching's sibling PUT, and marking an inbox item seen all answer with. */
 export interface WatchResponse { id: string; url: string; private: boolean; rev: number; seen_rev: number }
@@ -170,7 +170,7 @@ export class FmrlApi {
       return me;
     });
   }
-  /** attach asks for a ten-minute link that attaches key's agent to a person, naming the machine it runs on (markymd #355). The new link ends any earlier unspent one, so it replaces the courtesy hint, for its own lifetime. */
+  /** attach asks for a ten-minute link that attaches key's agent to a person, naming the machine it runs on. The new link ends any earlier unspent one, so it replaces the courtesy hint, for its own lifetime. */
   attach(key: string, machine?: string): Promise<AttachResponse> {
     const started = Date.now();
     return this.call<AttachResponse>("POST", "/me/attach", key, machine ? { machine } : undefined).then(a => {
@@ -181,7 +181,7 @@ export class FmrlApi {
       return a;
     });
   }
-  /** setMachine names the machine an attached agent runs on (markymd #358), so its person's account can tell two agents of one name apart. 409 not_attached for an agent attached to no one; a server from before #358 answers 404. */
+  /** setMachine names the machine an attached agent runs on, so its person's account can tell two agents of one name apart. 409 not_attached for an agent attached to no one; an older server answers 404. */
   setMachine(key: string, machine: string): Promise<{ machine: string }> {
     return this.call<{ machine: string }>("PUT", "/me/machine", key, { machine });
   }
@@ -229,7 +229,7 @@ export class FmrlApi {
     if (body.title !== undefined) payload.title = body.title;
     if (body.encrypted !== undefined) payload.encrypted = body.encrypted;
     if (body.base_rev !== undefined) payload.base_rev = body.base_rev;
-    // The owner's change of who can read the page: encrypted is the privacy it changes to (markymd #346).
+    // The owner's change of who can read the page: encrypted is the privacy it changes to.
     if (body.change_privacy === true) payload.change_privacy = true;
     if (body.sealed !== undefined) payload.sealed = body.sealed;
     const extraHeaders = manageToken !== undefined ? { "Fmrl-Manage-Token": manageToken } : undefined;

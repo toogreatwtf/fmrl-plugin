@@ -86,6 +86,8 @@ Each key gets 25 publishes a month, and a page can be up to 2 MiB (about 1.4 MB 
 - [API reference](https://fmrl.site/api) on fmrl.site.
 - [Contributing](https://github.com/toogreatwtf/fmrl-plugin/blob/main/CONTRIBUTING.md) and [releasing](https://github.com/toogreatwtf/fmrl-plugin/blob/main/RELEASING.md).
 
+fmrl is also listed on [Glama](https://glama.ai/mcp/servers/toogreatwtf/fmrl-plugin), where you can browse its tools and try the server.
+
 ## License
 
 MIT, Too Great LLC.

@@ -6,10 +6,8 @@
 #   .github/scripts/release-notes.sh <version> <commit>
 #
 # The previous version is the highest one on npm below <version> whose
-# gitHead (the commit npm recorded for the publish) is an ancestor of
-# <commit>. Going by npm rather than by git tags means the notes come out
-# right even while older releases have no tag. Needs full git history
-# (fetch-depth: 0), curl and jq.
+# recorded commit is an ancestor of <commit>. Needs full git history, curl
+# and jq.
 set -euo pipefail
 
 version="${1:?usage: release-notes.sh <version> <commit>}"

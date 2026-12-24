@@ -85,6 +85,19 @@ export interface FakeApi {
   handoff(key: string): string;
   /** prefixOf is a key's prefix as the server reports it: the record's, which a rotation keeps while the secret is minted afresh. */
   prefixOf(key: string): string;
+  /** foldersOn plays a deployment with agent folders: the folder routes, folder on publish, and a paged list naming each row's folder. Off, the routes are 404 and folder on publish a 400. */
+  foldersOn?: boolean;
+  /** folders is the one person's folders every linked key files into, in drawer order; filed maps a page id to its folder. */
+  folders: Array<{ name: string; color: string; pinned: boolean }>;
+  filed: Map<string, string>;
+  /** foldersOff holds keys whose person turned folder access off for them. */
+  foldersOff: Set<string>;
+  /** folderRefusal, when set, is what every filing (and suggestion) answers instead. */
+  folderRefusal?: { status: number; code: string; message: string };
+  /** suggestions holds each key's waiting folder suggestion, as sent. */
+  suggestions: Map<string, Array<{ name: string; pages: string[] }>>;
+  /** pageSize is how many rows a paged list (foldersOn) answers at a time. */
+  pageSize: number;
   close(): Promise<void>;
 }
 
@@ -217,7 +230,41 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
     },
     handoff: () => "",
     prefixOf: (key) => prefixes.get(key) ?? key.slice(0, 9),
+    folders: [],
+    filed: new Map(),
+    foldersOff: new Set(),
+    suggestions: new Map(),
+    pageSize: 50,
     close: async () => {},
+  };
+  /** folderName is the server's cleanFolder and name check: whitespace runs as one space, 1 to 32 characters, or "". */
+  const folderName = (raw: unknown): string | undefined => {
+    if (typeof raw !== "string") return undefined;
+    const n = raw.split(/\s+/).filter(Boolean).join(" ");
+    return [...n].length <= 32 ? n : undefined;
+  };
+  /** folderGate is who may see and file into the person's folders, as the server's folderAgent decides: undefined when key may. */
+  const folderGate = (key: string): { status: number; code: string; message: string } | undefined => {
+    if (!api.linked.has(key)) return { status: 409, code: "not_attached", message: "This key's agent isn't attached to a person, so it has no folders to see or file into." };
+    if (api.foldersOff.has(key)) return { status: 403, code: "folders_off", message: "Your person turned off folder access for this agent in their fmrl account." };
+    return undefined;
+  };
+  const listedBy = (key: string, id: string) => {
+    const d = api.docs.get(id);
+    return !!d && !d.removed && (d.owner === key || d.readers?.has(key) === true);
+  };
+  /** fileInto files id into name ("" for none) for key: the refusal, or the folder and whether it was made. */
+  const fileInto = (key: string, id: string, name: string): { status: number; code: string; message: string } | { folder: string; created: boolean } => {
+    const gate = folderGate(key);
+    if (gate) return gate;
+    if (api.folderRefusal) return api.folderRefusal;
+    if (!api.docs.get(id) || api.docs.get(id)!.removed) return { status: 404, code: "not_found", message: "No page with that id." };
+    if (!listedBy(key, id)) return { status: 403, code: "not_listed", message: "You can file only a page your person's list holds." };
+    if (name === "") { api.filed.delete(id); return { folder: "", created: false }; }
+    const have = api.folders.find((f) => f.name.toLowerCase() === name.toLowerCase());
+    if (!have) api.folders.push({ name, color: "gray", pinned: false });
+    api.filed.set(id, have?.name ?? name);
+    return { folder: have?.name ?? name, created: !have };
   };
   let minted = 0;
   let rotations = 0;
@@ -280,7 +327,10 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
       const key = auth();
       if (!key) return unauthorized();
       if (raw.length > 3 * 2097152) return fail(res, 413, "too_large", "That's bigger than the 2 MiB limit.");
-      const b = (body ?? {}) as { format?: string; content?: string; title?: string; encrypted?: boolean; sealed?: unknown; comment_access?: unknown };
+      const b = (body ?? {}) as { format?: string; content?: string; title?: string; encrypted?: boolean; sealed?: unknown; comment_access?: unknown; folder?: unknown };
+      if (b.folder !== undefined && !api.foldersOn) return fail(res, 400, "bad_request", "folder isn't available on this server; leave it out.");
+      const pubFolder = b.folder === undefined ? undefined : folderName(b.folder);
+      if (b.folder !== undefined && pubFolder === undefined) return fail(res, 400, "bad_request", "folder must be a name of 1 to 32 characters.");
       if (b.format !== undefined && b.format !== "html" && b.format !== "md") return fail(res, 400, "bad_request", "format must be html or md, or left out to detect it.");
       if (b.encrypted === true && b.format === "md") return fail(res, 400, "bad_request", "An encrypted page is HTML.");
       if (b.encrypted === true && !String(b.content).startsWith("MARKYENC")) return fail(res, 422, "rejected", "That isn't a valid encrypted page: content must be a MARKYENC v2 envelope.");
@@ -316,7 +366,12 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
       if (watchCount(api, key) < api.watchLimit) {
         api.docs.get(id)!.watchers = new Map([[key, 1]]);
       }
-      return json(res, 201, { id, url: `https://fmrl.test/${id}`, raw_url: `https://fmrl.test/${id}/raw`, manage_url: `https://fmrl.test/c/${manageToken}`, expires_at: "2026-09-15T12:00:00Z", status: "live", recovery: "usable", attach_url: oneLiveAttach ? courtesy(key) : api.linked.has(key) ? undefined : `${api.baseUrl}/attach/code${id}` });
+      let filing: Record<string, unknown> = {};
+      if (pubFolder) {
+        const r = fileInto(key, id, pubFolder);
+        filing = "folder" in r ? { folder: r.folder, ...(r.created ? { folder_created: true } : {}) } : { folder_refused: r.message };
+      }
+      return json(res, 201, { id, url: `https://fmrl.test/${id}`, raw_url: `https://fmrl.test/${id}/raw`, manage_url: `https://fmrl.test/c/${manageToken}`, expires_at: "2026-09-15T12:00:00Z", status: "live", recovery: "usable", attach_url: oneLiveAttach ? courtesy(key) : api.linked.has(key) ? undefined : `${api.baseUrl}/attach/code${id}`, ...filing });
     }
     const revisionsMatch = url.pathname.match(/^\/api\/v1\/docs\/([^/]+)\/revisions$/);
     if (method === "GET" && revisionsMatch) {
@@ -374,8 +429,64 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
     if (method === "GET" && url.pathname === "/api/v1/docs") {
       const key = auth();
       if (!key) return unauthorized();
-      const docs = [...api.docs.values()].filter((d) => (d.owner === key || d.readers?.has(key)) && !d.removed).reverse().slice(0, 50).map((d) => docRow(d, key, api.readerComments));
-      return json(res, 200, { docs });
+      const all = [...api.docs.values()].filter((d) => (d.owner === key || d.readers?.has(key)) && !d.removed).reverse();
+      if (!api.foldersOn) return json(res, 200, { docs: all.slice(0, 50).map((d) => docRow(d, key, api.readerComments)) });
+      // The paged list: cursor is where the page before stopped, and each row names its folder for a key that may see them.
+      const cursor = url.searchParams.get("cursor");
+      const from = cursor === null ? 0 : Number(Buffer.from(cursor, "base64url").toString().replace(/^at:/, ""));
+      if (!Number.isInteger(from) || from < 0 || (cursor !== null && !Buffer.from(cursor, "base64url").toString().startsWith("at:"))) return fail(res, 400, "bad_request", "cursor must be the next_cursor an earlier list answered; leave it out to start from the newest.");
+      const slice = all.slice(from, from + api.pageSize);
+      const named = folderGate(key) === undefined;
+      const docs = slice.map((d) => ({ ...docRow(d, key, api.readerComments), ...(named && api.filed.has(d.id) ? { folder: api.filed.get(d.id) } : {}) }));
+      const more = from + api.pageSize < all.length;
+      return json(res, 200, { docs, ...(more ? { next_cursor: Buffer.from(`at:${from + api.pageSize}`).toString("base64url"), partial: true } : {}) });
+    }
+    const folderMatch = url.pathname.match(/^\/api\/v1\/docs\/([^/]+)\/folder$/);
+    if (folderMatch || url.pathname === "/api/v1/folders" || url.pathname === "/api/v1/folders/suggestion") {
+      const key = auth();
+      if (!key) return unauthorized();
+      if (!api.foldersOn) return fail(res, 404, "not_found", "Folders aren't available on this server.");
+      const refuse = (r: { status: number; code: string; message: string }) => fail(res, r.status, r.code, r.message);
+      if (folderMatch && method === "PUT") {
+        const fb = (body ?? {}) as { folder?: unknown };
+        const name = folderName(fb.folder);
+        if (name === undefined || Object.keys(fb).length !== 1) return fail(res, 400, "bad_request", "folder must be a name of 1 to 32 characters, or \"\".");
+        const r = fileInto(key, folderMatch[1], name);
+        if (!("folder" in r)) return refuse(r);
+        return json(res, 200, { id: folderMatch[1], url: `https://fmrl.test/${folderMatch[1]}`, folder: r.folder, created: r.created });
+      }
+      if (url.pathname === "/api/v1/folders" && method === "GET") {
+        const gate = folderGate(key);
+        if (gate) return refuse(gate);
+        const count = (n: string) => [...api.filed.values()].filter((f) => f === n).length;
+        const ordered = [...api.folders].sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.name.localeCompare(b.name));
+        return json(res, 200, { folders: ordered.map((f) => ({ ...f, pages: count(f.name) })) });
+      }
+      if (url.pathname === "/api/v1/folders/suggestion" && method === "PUT") {
+        const gate = folderGate(key);
+        if (gate) return refuse(gate);
+        if (api.folderRefusal) return refuse(api.folderRefusal);
+        const sb = (body ?? {}) as { folders?: Array<{ name?: unknown; pages?: unknown }> };
+        if (!Array.isArray(sb.folders) || sb.folders.length === 0 || Object.keys(sb).length !== 1) return fail(res, 400, "bad_request", "Send {\"folders\": [{\"name\": …, \"pages\": […]}]}.");
+        const seen = new Set<string>();
+        const saved: Array<{ name: string; pages: string[] }> = [];
+        for (const f of sb.folders) {
+          const name = folderName(f.name);
+          if (!name || !Array.isArray(f.pages) || f.pages.length === 0 || Object.keys(f).length !== 2) return fail(res, 400, "bad_request", "Each folder has a name of 1 to 32 characters and at least one page.");
+          for (const id of f.pages) {
+            if (typeof id !== "string" || !/^[0-9abcdefghjkmnpqrstvwxyz]{12}$/.test(id) || seen.has(id)) return fail(res, 400, "bad_request", "A page id is malformed or named twice.");
+            if (!listedBy(key, id)) return fail(res, 403, "not_listed", `Your person's list doesn't hold the page ${id}.`);
+            seen.add(id);
+          }
+          saved.push({ name, pages: f.pages as string[] });
+        }
+        api.suggestions.set(key, saved);
+        return json(res, 200, {
+          folders: saved.map((f) => ({ name: f.name, pages: f.pages.length, new: !api.folders.some((h) => h.name.toLowerCase() === f.name.toLowerCase()) })),
+          pages: seen.size, expires_at: "2026-09-15T12:00:00Z",
+        });
+      }
+      return fail(res, 405, "method_not_allowed", "That method isn't allowed here.");
     }
     const m = url.pathname.match(/^\/api\/v1\/docs\/([^/]+)$/);
     if (m && (method === "GET" || method === "DELETE")) {

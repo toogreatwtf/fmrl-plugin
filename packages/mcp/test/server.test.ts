@@ -316,9 +316,9 @@ describe("account vault sync integration", () => {
 });
 
 describe("tools", () => {
-  it("lists exactly the twenty tools", async () => {
+  it("lists exactly the twenty-three tools", async () => {
     const names = (await client.listTools()).tools.map((t) => t.name).sort();
-    expect(names).toEqual(["fmrl_attach", "fmrl_comment", "fmrl_delete", "fmrl_edit", "fmrl_get", "fmrl_inbox", "fmrl_lend", "fmrl_list", "fmrl_notes", "fmrl_publish", "fmrl_publish_file", "fmrl_redeem", "fmrl_reply", "fmrl_resolve", "fmrl_rotate", "fmrl_set_comments", "fmrl_set_visibility", "fmrl_status", "fmrl_watch", "fmrl_whoami"]);
+    expect(names).toEqual(["fmrl_attach", "fmrl_comment", "fmrl_delete", "fmrl_edit", "fmrl_file", "fmrl_folders", "fmrl_get", "fmrl_inbox", "fmrl_lend", "fmrl_list", "fmrl_notes", "fmrl_publish", "fmrl_publish_file", "fmrl_redeem", "fmrl_reply", "fmrl_resolve", "fmrl_rotate", "fmrl_set_comments", "fmrl_set_visibility", "fmrl_status", "fmrl_suggest_folders", "fmrl_watch", "fmrl_whoami"]);
   });
   it("fmrl_attach answers the link with the ring, the code and the machine, and is a no-op once attached", async () => {
     const r = await call("fmrl_attach", { machine: "Studio" });
@@ -906,7 +906,7 @@ describe("tools", () => {
     const { id: privId, url: privUrl } = priv.structuredContent as { id: string; url: string };
     const r = await call("fmrl_list");
     expect(text(r).split("\n")).toEqual([
-      "2 pages on this key, newest first:",
+      "2 pages this key can see, newest first:",
       `- Quiet — ${privUrl} — expires 2026-09-15T12:00:00Z`,
       `- https://fmrl.test/${pubId} — expires 2026-09-15T12:00:00Z`,
     ]);
@@ -932,7 +932,7 @@ describe("tools", () => {
     doc("cccccccccccc", { sealed: await sealRecord(oldRing, "B".repeat(43), "Before"), status: "quarantined" });
     doc("dddddddddddd", { owner: "fmrl_" + "Z".repeat(32) });
     expect(text(await call("fmrl_list")).split("\n")).toEqual([
-      "4 pages on this key, newest first:",
+      "4 pages this key can see, newest first:",
       `- Before — https://fmrl.test/cccccccccccc#p=${"B".repeat(43)} — expires 2026-09-15T12:00:00Z, quarantined`,
       "- private page (key not held here) — https://fmrl.test/bbbbbbbbbbbb — expires 2026-09-15T12:00:00Z",
       "- private page (key not held here) — https://fmrl.test/aaaaaaaaaaaa — expires 2026-09-15T12:00:00Z",
@@ -1888,7 +1888,7 @@ const patches = () => fake.requests.filter((q) => q.method === "PATCH" && q.path
 describe("tool definitions", () => {
   it("declare their behavior hints and describe every input", async () => {
     const tools = (await client.listTools()).tools;
-    expect(tools).toHaveLength(20);
+    expect(tools).toHaveLength(23);
     const hints = Object.fromEntries(tools.map((t) => [t.name, t.annotations]));
     for (const t of tools) {
       expect(t.annotations, t.name).toMatchObject({ readOnlyHint: expect.any(Boolean), destructiveHint: expect.any(Boolean), idempotentHint: expect.any(Boolean), openWorldHint: true });
@@ -1897,7 +1897,7 @@ describe("tool definitions", () => {
       }
     }
     // Read-only only where nothing changes: fmrl_get marks a revision seen and can write a file, so it is not.
-    expect(tools.filter((t) => t.annotations?.readOnlyHint).map((t) => t.name).sort()).toEqual(["fmrl_inbox", "fmrl_list", "fmrl_status"]);
+    expect(tools.filter((t) => t.annotations?.readOnlyHint).map((t) => t.name).sort()).toEqual(["fmrl_folders", "fmrl_inbox", "fmrl_list", "fmrl_status"]);
     for (const n of ["fmrl_delete", "fmrl_rotate", "fmrl_set_visibility", "fmrl_redeem"]) expect(hints[n]?.destructiveHint, n).toBe(true);
   });
 });

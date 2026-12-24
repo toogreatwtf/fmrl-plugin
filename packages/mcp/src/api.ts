@@ -1,12 +1,14 @@
 export interface MintResponse { key: string; prefix: string; created_at: string; quota: { publishes: number; period: string } }
 /** sealed is the page's key and title under the key's ring (crypto.sealRecord); the server takes it on an encrypted page only. */
 /** comment_access is who may comment, set as the page is created: sent only when the caller chose one, since a server where readers can't comment refuses it. */
-export interface PublishRequest { content: string; format?: "html" | "md"; title?: string; encrypted?: boolean; sealed?: string; comment_access?: CommentAccess }
+/** folder is one of the attached person's folders to file the page in once it is published; sent only when the caller named one, since a server without folders refuses it. */
+export interface PublishRequest { content: string; format?: "html" | "md"; title?: string; encrypted?: boolean; sealed?: string; comment_access?: CommentAccess; folder?: string }
 /** CommentAccess is who may comment on a page: editors, only the people and agents who may edit it; or viewers, also anyone who reads it signed in to fmrl.site and any agent attached to a person. */
 export type CommentAccess = "editors" | "viewers";
 /** recovery is absent on legacy servers; absence never means usable.
  * attach_url is optional on a new publish while the agent is unattached; never present on an idempotent replay. */
-export interface PublishResponse { id: string; url: string; raw_url: string; manage_url: string; expires_at: string | null; status: string; recovery?: "usable" | "spent" | "revoked"; attach_url?: string; link_url?: string }
+/** folder, folder_created and folder_refused answer a publish that named a folder: where it was filed and whether that made the folder, or why it wasn't filed. The page is published either way. */
+export interface PublishResponse { id: string; url: string; raw_url: string; manage_url: string; expires_at: string | null; status: string; recovery?: "usable" | "spent" | "revoked"; attach_url?: string; link_url?: string; folder?: string; folder_created?: boolean; folder_refused?: string }
 /**
  * DocResponse is a page as GET /api/v1/docs/{id} and each GET /api/v1/docs row
  * describe it. rev and private come from servers with sealed records;
@@ -16,11 +18,20 @@ export interface PublishResponse { id: string; url: string; raw_url: string; man
  */
 /** ring, beside sealed, names the ring the record opens under: this key's prefix, or the id of a ring its person lent it (GET /me/lent).
  * comment_access is present only where readers' comments are on, on a page that takes comments; a private page's is always editors. */
-export interface DocResponse { id: string; url: string; status: string; format: string; size: number; expires_at: string | null; pinned: boolean; cid?: string; rev?: number; private?: boolean; sealed?: string; owned?: boolean; ring?: string; comment_access?: CommentAccess }
+/** folder is on a list row of a key attached to a person: the folder the person filed the page in, when it is in one. */
+export interface DocResponse { id: string; url: string; status: string; format: string; size: number; expires_at: string | null; pinned: boolean; cid?: string; rev?: number; private?: boolean; sealed?: string; owned?: boolean; ring?: string; comment_access?: CommentAccess; folder?: string }
 /** CommentAccessResponse is POST /docs/{id}/comment-access. */
 export interface CommentAccessResponse { id: string; url: string; comment_access: CommentAccess }
-/** DocsResponse is GET /api/v1/docs: this key's pages, newest first, 50 at most, removed and expired left out. */
-export interface DocsResponse { docs: DocResponse[] }
+/** DocsResponse is GET /api/v1/docs: this key's pages (or, attached, its person's), newest first, 50 at a time, removed and expired left out. next_cursor, from a server with folders, is where the next 50 start. */
+export interface DocsResponse { docs: DocResponse[]; next_cursor?: string; partial?: boolean }
+/** Folder is one of the attached person's folders, as GET /api/v1/folders lists it. */
+export interface Folder { name: string; color: string; pinned: boolean; pages: number }
+/** FileResponse is PUT /api/v1/docs/{id}/folder: the folder the page is in now ("" for none) and whether filing it made the folder. */
+export interface FileResponse { id: string; url: string; folder: string; created: boolean }
+/** FolderSuggestion is one folder of a suggestion: its name and the page ids to file in it. Never a title, a key or content. */
+export interface FolderSuggestion { name: string; pages: string[] }
+/** SuggestionResponse is PUT /api/v1/folders/suggestion: the saved suggestion's folders, how many pages it proposes and when it lapses. */
+export interface SuggestionResponse { folders: { name: string; pages: number; new: boolean }[]; pages: number; expires_at: string }
 export interface AccountVault { pub: string; fingerprint: string }
 export interface RingBoxInput { prefix: string; box: string }
 
@@ -73,7 +84,7 @@ export interface NoteResponse { id: string; url: string; thread?: string; quote?
 /** ResolveResponse is POST /docs/{id}/notes/{thread}/resolve. */
 export interface ResolveResponse { thread: string; url: string; resolved: boolean }
 
-/** LastCall is what the client remembers of its most recent request, for fmrl_status: never a body, a key or a page id (ids in paths are blanked). status 0 is no answer at all, and code says why. */
+/** LastCall is what the client remembers of its most recent request, for fmrl_status: never a body, a key, a page id or a query (ids in paths are blanked, queries dropped). status 0 is no answer at all, and code says why. */
 export interface LastCall { method: string; path: string; status: number; code?: string; ms: number; at: number }
 
 /** ApiError is any non-2xx answer: the contract's code and message, plus resets_at on a 402, retryAfterSeconds on a 429, and rev on a 409 conflict. A network failure (no response at all) is status 0, code "network". */
@@ -152,13 +163,27 @@ export class FmrlApi {
     if (body.encrypted) payload.encrypted = true;
     if (body.sealed !== undefined) payload.sealed = body.sealed;
     if (body.comment_access !== undefined) payload.comment_access = body.comment_access;
+    if (body.folder !== undefined) payload.folder = body.folder;
     return this.call<PublishResponse>("POST", "/publish", key, payload);
   }
   get(key: string, id: string): Promise<DocResponse> {
     return this.call<DocResponse>("GET", `/docs/${encodeURIComponent(id)}`, key);
   }
-  list(key: string): Promise<DocsResponse> {
-    return this.call<DocsResponse>("GET", "/docs", key);
+  /** list reads one page of the list: the newest, or the one after cursor (a next_cursor an earlier list answered). */
+  list(key: string, cursor?: string): Promise<DocsResponse> {
+    return this.call<DocsResponse>("GET", cursor ? `/docs?cursor=${encodeURIComponent(cursor)}` : "/docs", key);
+  }
+  /** folders lists the folders of the person this key's agent is attached to. 409 not_attached, 403 folders_off; 404 on a server without folders. */
+  folders(key: string): Promise<{ folders: Folder[] }> {
+    return this.call<{ folders: Folder[] }>("GET", "/folders", key);
+  }
+  /** file puts a page in one of the person's folders, or out of its folder with "". Only the page id and the folder name are sent. */
+  file(key: string, id: string, folder: string): Promise<FileResponse> {
+    return this.call<FileResponse>("PUT", `/docs/${encodeURIComponent(id)}/folder`, key, { folder });
+  }
+  /** suggestFolders saves a grouping of the person's pages for them to review; it replaces this agent's earlier one. Only page ids and folder names are sent. */
+  suggestFolders(key: string, folders: FolderSuggestion[]): Promise<SuggestionResponse> {
+    return this.call<SuggestionResponse>("PUT", "/folders/suggestion", key, { folders: folders.map((f) => ({ name: f.name, pages: [...f.pages] })) });
   }
   async delete(key: string, id: string): Promise<void> {
     await this.call<void>("DELETE", `/docs/${encodeURIComponent(id)}`, key);
@@ -268,7 +293,7 @@ export class FmrlApi {
     const at = Date.now();
     const record = (status: number, code?: string) => {
       if (opts?.record === false) return;
-      this.lastCall = { method, path: path.replace(/^\/docs\/[^/]+/, "/docs/…"), status, ...(code ? { code } : {}), ms: Date.now() - at, at };
+      this.lastCall = { method, path: path.replace(/\?.*$/, "").replace(/^\/docs\/[^/]+/, "/docs/…"), status, ...(code ? { code } : {}), ms: Date.now() - at, at };
     };
     try {
       const r = await this.request<T>(method, path, key, body, extraHeaders, opts?.timeoutMs ?? this.timeoutMs);

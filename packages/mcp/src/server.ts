@@ -368,7 +368,7 @@ function foldersText(folders: Folder[]): string {
 }
 
 export const KEEP_NOT_ATTACHED = "This agent isn't attached to a person's fmrl account, so it has no Keeper keeps to ask for. Call fmrl_attach for a one-time link, show it to your person, and try again once they've attached this agent. Nothing was kept.";
-export const KEEP_OFF = "Your person turned keeping off for this agent in their fmrl account. Don't retry; ask them to turn Keeps back on for this agent if you need it. Nothing was kept.";
+export const KEEP_OFF = "Your person set Keeps to Off for this agent in their fmrl account. Don't retry; ask them to choose Ask first or Keep automatically for this agent if you need it. Nothing was kept.";
 export const KEEP_NO_KEEPER = "Your person doesn't have fmrl Keeper, so this agent can't ask to keep pages for them. Nothing was kept.";
 export const KEEP_FORBIDDEN = "You can ask to keep only a page this key may edit as your person: their own pages, their agents' pages and pages they may edit. Nothing was kept.";
 export const KEEP_NOT_KEEPABLE = "This page can't be kept right now: it's already kept, being kept, or no longer live. Nothing was spent.";
@@ -390,11 +390,19 @@ function keepRefusal(e: unknown): unknown {
   return e;
 }
 
-/** KeepResult is fmrl_keep's answer: the request as the server filed it. */
-type KeepResult = { id: string; url: string; status: string; keeps_left?: number; request_expires_at?: string; note?: string };
+/** KeepResult is fmrl_keep's answer: the page kept now, or the request as the server filed it. */
+type KeepResult = { id: string; url: string; status: string; keeps_left?: number; undo_until?: string; request_expires_at?: string; note?: string };
 
-/** keepText says first that nothing is kept yet, whatever the server's note says after it. */
+/** keepText says first whether the page was kept or only asked for, whatever the server's note says after it. */
 function keepText(v: KeepResult): string {
+  if (v.status === "kept") {
+    const kept = [`Kept: ${v.url} won't expire. It used one of your person's Keeper keeps.`];
+    const undo = v.undo_until ? `They can undo it from their fmrl drawer until ${v.undo_until}, which gives the keep back.` : "They can undo it from their fmrl drawer for 24 hours, which gives the keep back.";
+    const left = v.keeps_left === undefined ? "" : `They have ${v.keeps_left === 1 ? "1 keep" : `${v.keeps_left} keeps`} left this month.`;
+    kept.push([undo, left].filter(Boolean).join(" "));
+    kept.push(v.note || "Tell your person you kept it.");
+    return kept.join("\n");
+  }
   const lines = [`Not kept yet: asked your person to keep ${v.url}. It waits for them to approve it in their fmrl drawer, and nothing is spent until they do.`];
   const lapse = v.request_expires_at ? `The request lapses ${v.request_expires_at} if they don't answer it.` : "";
   const left = v.keeps_left === undefined ? ""
@@ -650,8 +658,9 @@ const folderOutput = { folders: z.array(z.object({ name: z.string(), color: z.st
 const fileOutput = { id: z.string(), url: z.string(), folder: z.string(), created: z.boolean() };
 const keepOutput = {
   id: z.string(), url: z.string(),
-  status: z.string().describe("requested: the keep waits for the person's approval in fmrl."),
+  status: z.string().describe("kept: the page was kept now. requested: the keep waits for the person's approval in fmrl."),
   keeps_left: z.number().optional().describe("The person's Keeper keeps left this month."),
+  undo_until: z.string().optional().describe("For a keep made now: until when the person can undo it."),
   request_expires_at: z.string().optional().describe("When the request lapses if the person hasn't answered it."),
   note: z.string().optional().describe("What to tell the person."),
 };
@@ -1795,8 +1804,8 @@ export function createServer(deps: ServerDeps): McpServer {
   server.registerTool(
     "fmrl_keep",
     {
-      title: "Ask to keep a fmrl.site page with the person's Keeper",
-      description: "Ask to keep one page so it doesn't expire, using a keep from the fmrl Keeper plan of the person this key's agent is attached to. The keep always waits for the person to approve it in their fmrl drawer, and nothing is spent until they do; the answer's status is requested. A request waits up to 7 days. Once approved, the person can undo the keep for 24 hours, which gives the keep back. Works on pages this key may edit as its person, private ones too. Ask only for what the person asked to keep or plainly wants kept; tell them the request is waiting. Only the page's id is sent: a private page's key and title stay here. Needs a server that supports it and an agent attached to its person.",
+      title: "Keep a fmrl.site page with the person's Keeper",
+      description: "Keep one page so it doesn't expire, using a keep from the fmrl Keeper plan of the person this key's agent is attached to. The person chooses for each agent, in their fmrl account, whether it asks first or keeps automatically. Asking first (the default), the keep waits for the person to approve it in their fmrl drawer and nothing is spent until they do: the status is requested, and a request waits up to 7 days. Keeping automatically, the page is kept now (status kept), up to 10 a day across the person's agents; past that, or with no keeps left this month, it waits as a request. The person can undo any keep from their drawer for 24 hours, which gives the keep back. Works on pages this key may edit as its person, private ones too. Keep only what the person asked to keep or plainly wants kept, and tell them whether it was kept or is waiting. Only the page's id is sent: a private page's key and title stay here. Needs a server that supports it and an agent attached to its person.",
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       inputSchema: { id: z.string().min(1).describe("The page id, or any fmrl.site link to it; a private page's #p= key is never sent.") },
       outputSchema: keepOutput,
@@ -1810,6 +1819,7 @@ export function createServer(deps: ServerDeps): McpServer {
         try { r = await api.keep(k, docId); } catch (e) { throw keepRefusal(e); }
         const v: KeepResult = { id: r.id || docId, url: r.url || `${api.viewerBase}/${docId}`, status: r.status || "requested" };
         if (typeof r.keeps_left === "number") v.keeps_left = r.keeps_left;
+        if (typeof r.undo_until === "string" && r.undo_until) v.undo_until = r.undo_until;
         if (typeof r.request_expires_at === "string" && r.request_expires_at) v.request_expires_at = r.request_expires_at;
         if (typeof r.note === "string" && r.note) v.note = r.note;
         return v;

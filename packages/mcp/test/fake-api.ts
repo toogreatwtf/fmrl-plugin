@@ -100,9 +100,10 @@ export interface FakeApi {
   pageSize: number;
   /** keepsOn plays a deployment with agent keeps and fmrl Keeper: POST /docs/{id}/keep files a request. Off, the route is 404. */
   keepsOn?: boolean;
-  /** noKeeper holds keys whose person has no fmrl Keeper; keepsOff, keys whose person turned keeping off for them. */
+  /** noKeeper holds keys whose person has no fmrl Keeper; keepsOff, keys whose person set Keeps to Off for them; keepsAuto, keys set to Keep automatically. */
   noKeeper: Set<string>;
   keepsOff: Set<string>;
+  keepsAuto: Set<string>;
   /** keepRefusal, when set, is what every keep request answers once the page checks pass. */
   keepRefusal?: { status: number; code: string; message: string };
   /** keepAsks maps a page id to the key whose request to keep it waits; keepsLeft is what the answer reports. */
@@ -247,6 +248,7 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
     pageSize: 50,
     noKeeper: new Set(),
     keepsOff: new Set(),
+    keepsAuto: new Set(),
     keepAsks: new Map(),
     keepsLeft: 21,
     close: async () => {},
@@ -517,6 +519,13 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
       if (d.owner !== key && !d.managers?.has(key) && !d.readers?.has(key)) return fail(res, 403, "forbidden", "You can keep only a page you may edit as your person.");
       if (api.keepRefusal) return fail(res, api.keepRefusal.status, api.keepRefusal.code, api.keepRefusal.message);
       if (d.title === "PINNED") return fail(res, 409, "not_keepable", "This page can't be kept right now.");
+      if (api.keepsAuto.has(key) && api.keepsLeft > 0) {
+        api.keepsLeft--;
+        return json(res, 200, {
+          id, url: `https://fmrl.test/${id}`, status: "kept", keeps_left: api.keepsLeft, undo_until: "2026-09-09T12:00:00Z",
+          note: "Kept: the page won't expire.",
+        });
+      }
       const waiting = api.keepAsks.has(id);
       if (!waiting) api.keepAsks.set(id, key);
       return json(res, 202, {

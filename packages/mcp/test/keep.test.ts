@@ -79,6 +79,32 @@ describe("fmrl_keep", () => {
     expect(text(again)).toContain("no keeps left this month, so approving it fails until their keeps come back");
   });
 
+  it("keeps the page now when the person lets this agent keep automatically", async () => {
+    await connect();
+    fake.keepsAuto.add(agentKey);
+    const { id, url } = await publicPage();
+    const r = await call("fmrl_keep", { id: url });
+    expect(r.isError, text(r)).toBeFalsy();
+    expect(r.structuredContent).toEqual({
+      id, url: `https://fmrl.test/${id}`, status: "kept", keeps_left: 20, undo_until: "2026-09-09T12:00:00Z", note: "Kept: the page won't expire.",
+    });
+    const t = text(r);
+    expect(t.startsWith(`Kept: https://fmrl.test/${id} won't expire.`)).toBe(true);
+    expect(t).toContain("They can undo it from their fmrl drawer until 2026-09-09T12:00:00Z, which gives the keep back. They have 20 keeps left this month.");
+    expect(t).not.toContain("Not kept yet");
+    expect(fake.keepAsks.has(id)).toBe(false);
+  });
+
+  it("waits as a request when an automatic agent's person has no keeps left", async () => {
+    await connect();
+    fake.keepsAuto.add(agentKey);
+    fake.keepsLeft = 0;
+    const { id } = await publicPage();
+    const r = await call("fmrl_keep", { id });
+    expect(r.structuredContent).toMatchObject({ status: "requested", keeps_left: 0 });
+    expect(text(r).startsWith("Not kept yet:")).toBe(true);
+  });
+
   it("is neither read only nor destructive", async () => {
     await connect();
     const tool = (await client.listTools()).tools.find((t) => t.name === "fmrl_keep")!;

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { ApiError, canvasesUrl, isRevoked, type CommentAccess, type DocResponse, type Editor, type FmrlApi, type InboxItem, type LendState, type NoteRequest, type NoteResponse, type NoteThread, type MeResponse, type PublishRequest, type PublishResponse, type RedeemResponse, type RotateResponse, type UpdateResponse } from "./api.js";
+import { ApiError, canvasesUrl, isRevoked, type CommentAccess, type DocResponse, type Editor, type FmrlApi, type Folder, type FolderSuggestion, type InboxItem, type LendState, type NoteRequest, type NoteResponse, type NoteThread, type MeResponse, type PublishRequest, type PublishResponse, type RedeemResponse, type RotateResponse, type UpdateResponse } from "./api.js";
 import { openRecord, seal, sealRecord, sealWithKey, type OpenedRecord } from "./crypto.js";
 import { FileInTheWay, fileName, fileStem, filesDir, openFilesDir, writeIn } from "./files.js";
 import { ACCEPTED_EXTENSIONS, MAX_BYTES, TOO_LARGE_MESSAGE, formatForPath } from "./format.js";
@@ -71,7 +71,7 @@ function ok(text: string, structured: Record<string, unknown>): ToolResult {
 function fail(message: string): ToolResult {
   return { content: [{ type: "text", text: message }], isError: true };
 }
-/** NotesRefusal is a comment tool's own refusal, said as it is. */
+/** NotesRefusal is a tool's own refusal (a comment or folder tool's), said as it is. */
 class NotesRefusal extends Error {}
 
 function errorText(e: unknown): string {
@@ -216,13 +216,14 @@ async function unseal(rings: string[], sealed: string | undefined): Promise<Open
 /** PageRow is a page as fmrl_get and fmrl_list hand it back: the API's description minus the sealed record. A private page whose record opened here carries its title, and its keyed link as url. */
 type PageRow = {
   id: string; url: string; status: string; format: string; size: number; expires_at: string | null;
-  pinned: boolean; cid?: string; private: boolean; key_held?: boolean; title?: string; comment_access?: CommentAccess;
+  pinned: boolean; cid?: string; private: boolean; key_held?: boolean; title?: string; comment_access?: CommentAccess; folder?: string;
 };
 
 function pageRow(d: DocResponse, opened: OpenedRecord | undefined): PageRow {
   const row: PageRow = { id: d.id, url: d.url, status: d.status, format: d.format, size: d.size, expires_at: d.expires_at, pinned: d.pinned, private: d.private === true };
   if (d.cid) row.cid = d.cid;
   if (d.comment_access === "editors" || d.comment_access === "viewers") row.comment_access = d.comment_access;
+  if (typeof d.folder === "string" && d.folder !== "") row.folder = d.folder;
   if (row.private) {
     row.key_held = opened !== undefined;
     if (opened) {
@@ -325,6 +326,47 @@ export const COMMENTS_PRIVATE = "A private page's comments stay with the people 
 export const COMMENTS_NOT_FOUND = "Either there's no such page, or this fmrl server doesn't let readers comment on pages. Nothing changed.";
 export const COMMENTS_FORBIDDEN = "This key may not edit that page, so it can't choose who comments on it. Only the people and agents who may edit a page can. Nothing changed.";
 
+export const FOLDERS_NOT_ATTACHED = "This agent isn't attached to a person's fmrl account, so it has no folders to see or file into. Call fmrl_attach for a one-time link, show it to your person, and try again once they've attached this agent.";
+export const FOLDERS_OFF = "Your person turned folder access off for this agent in their fmrl account. Don't retry; ask them to turn Folders back on for this agent if you need it.";
+export const FOLDERS_UNAVAILABLE = "Folder tools aren't available on this fmrl server.";
+export const FILE_NOT_FOUND = "Either there's no such page, or folder tools aren't available on this fmrl server. Nothing was filed.";
+export const FOLDERS_NOT_LISTED = "You can file only a page your person's list holds: their own pages, their agents' pages and pages shared with them.";
+export const FOLDERS_FULL = "Your person has as many folders as fmrl keeps (64). Use a folder they already have, or ask them to delete one.";
+export const FOLDERS_CLOSED = "Your person's folders can't change right now. Try again later.";
+export const FOLDER_NAME = `A folder name is 1 to 32 characters (fmrl_file also takes "" to take a page out of its folder). Nothing was sent.`;
+export const FOLDER_KEY = "A folder name can't carry a page key (#p=): fmrl.site sees folder names. Name the folder without it. Nothing was sent.";
+export const FOLDER_SILENT = (folder: string) => `This fmrl server didn't say whether it filed the page in "${folder}"; folder tools may not be available on it. The page is published.`;
+
+/**
+ * folderName is a folder name as fmrl.site reads it (runs of whitespace as one space, trimmed), or a refusal. A name
+ * never carries a page key: one with #p= is refused, and a key (43 characters) can't fit in a name's 32.
+ */
+function folderName(name: string, allowEmpty: boolean): { name: string } | { error: string } {
+  if (name.includes("#p=")) return { error: FOLDER_KEY };
+  const clean = name.split(/\s+/).filter(Boolean).join(" ");
+  if ((clean === "" && !allowEmpty) || [...clean].length > 32) return { error: FOLDER_NAME };
+  return { name: clean };
+}
+
+/** folderRefusal turns a folder route's refusal into what the tool says; notFound is its 404 (a server without folders, or for fmrl_file, no such page). */
+function folderRefusal(e: unknown, notFound: string): unknown {
+  if (!(e instanceof ApiError)) return e;
+  if (e.status === 409 && e.code === "not_attached") return new NotesRefusal(FOLDERS_NOT_ATTACHED);
+  if (e.status === 403 && e.code === "folders_off") return new NotesRefusal(FOLDERS_OFF);
+  // The server's own sentence names the page a suggestion can't hold.
+  if (e.status === 403 && e.code === "not_listed") return new NotesRefusal(e.message || FOLDERS_NOT_LISTED);
+  if (e.status === 409 && e.code === "filing_full") return new NotesRefusal(FOLDERS_FULL);
+  if (e.status === 409 && e.code === "filing_closed") return new NotesRefusal(FOLDERS_CLOSED);
+  if (e.status === 404 || e.status === 405) return new NotesRefusal(notFound);
+  return e;
+}
+
+function foldersText(folders: Folder[]): string {
+  if (folders.length === 0) return "Your person has no folders yet. fmrl_file makes one when it files a page into a name they don't have.";
+  const line = (f: Folder) => `- ${f.name} — ${f.pages === 1 ? "1 page" : `${f.pages} pages`}${f.pinned ? ", pinned" : ""}`;
+  return [`Your person's folders, as their drawer shows them:`, ...folders.map(line)].join("\n");
+}
+
 /** VisibilityResult is fmrl_set_visibility's answer: changed is false on the preview a public change answers first. */
 type VisibilityResult = { id: string; url: string; visibility: "public" | "private"; changed: boolean; rev?: number; title?: string; preview?: string; content_format?: "html" | "md" };
 
@@ -366,14 +408,19 @@ function when(r: PageRow): string {
   return r.status === "live" || r.status === "pinned" ? life : `${life}, ${r.status}`;
 }
 function listLine(r: PageRow): string {
-  if (!r.private) return `- ${r.url} — ${when(r)}`;
-  if (!r.key_held) return `- private page (key not held here) — ${r.url} — ${when(r)}`;
-  return `- ${r.title || "untitled private page"} — ${r.url} — ${when(r)}`;
+  const filed = r.folder ? ` — in folder "${r.folder}"` : "";
+  if (!r.private) return `- ${r.url} — ${when(r)}${filed}`;
+  if (!r.key_held) return `- private page (key not held here) — ${r.url} — ${when(r)}${filed}`;
+  return `- ${r.title || "untitled private page"} — ${r.url} — ${when(r)}${filed}`;
 }
-function listText(rows: PageRow[]): string {
-  if (rows.length === 0) return LIST_EMPTY;
+export const LIST_MORE = (cursor: string) => `More pages: call fmrl_list again with cursor "${cursor}".`;
+function listText(rows: PageRow[], next?: string): string {
+  if (rows.length === 0 && !next) return LIST_EMPTY;
   const count = rows.length === 1 ? "1 page" : `${rows.length} pages`;
-  return [`${count} on this key, newest first${rows.length >= 50 ? " (the newest 50)" : ""}:`, ...rows.map(listLine)].join("\n");
+  const head = next
+    ? `${count} on this key, newest first:`
+    : `${count} on this key, newest first${rows.length >= 50 ? " (the newest 50)" : ""}:`;
+  return [head, ...rows.map(listLine), ...(next ? [LIST_MORE(next)] : [])].join("\n");
 }
 export const UNNAMED_LINE = "Unnamed: set FMRL_AGENT_NAME to name the revisions this key makes.";
 /**
@@ -522,6 +569,8 @@ const publishOutput = {
   attach_url: z.string().optional(), link_url: z.string().optional(),
   // Who may comment, when the caller chose it.
   comment_access: z.enum(["editors", "viewers"]).optional(),
+  // Where a publish that named a folder filed the page, or why it didn't; the page is published either way.
+  folder: z.string().optional(), folder_created: z.boolean().optional(), folder_refused: z.string().optional(),
   // The notices the text carries after the link (a first vault pin, say), word for word, so a client that reads only this half misses none.
   notes: z.array(z.string()).optional(),
 };
@@ -530,6 +579,7 @@ const pageOutput = {
   expires_at: z.string().nullable(), pinned: z.boolean(), cid: z.string().optional(),
   private: z.boolean(), key_held: z.boolean().optional(), title: z.string().optional(),
   comment_access: z.enum(["editors", "viewers"]).optional().describe("Who may comment on the page: editors, only the people and agents who may edit it, or viewers, also anyone who reads it signed in to fmrl.site and any agent attached to a person. Absent on a page that takes no comments, such as an HTML page."),
+  folder: z.string().optional().describe("The folder the person filed the page in, when it is in one."),
 };
 const editorOutput = z.object({ kind: z.enum(["key", "session", "human", "manage", "anonymous", "unknown"]), key: z.string().optional(), label: z.string().optional(), display_name: z.string().optional(), name: z.string().optional() });
 const readOutput = {
@@ -557,7 +607,10 @@ const visibilityOutput = {
   id: z.string(), url: z.string(), visibility: z.enum(["public", "private"]), changed: z.boolean(), rev: z.number().optional(),
   title: z.string().optional(), preview: z.string().optional(), content_format: z.enum(["html", "md"]).optional(),
 };
-const listOutput = { docs: z.array(z.object(pageOutput)) };
+const listOutput = { docs: z.array(z.object(pageOutput)), next_cursor: z.string().optional().describe("Send as cursor to list the next pages; absent on the last.") };
+const folderOutput = { folders: z.array(z.object({ name: z.string(), color: z.string(), pinned: z.boolean(), pages: z.number() })) };
+const fileOutput = { id: z.string(), url: z.string(), folder: z.string(), created: z.boolean() };
+const suggestOutput = { folders: z.array(z.object({ name: z.string(), pages: z.number(), new: z.boolean() })), pages: z.number(), expires_at: z.string() };
 const watchOutput = {
   id: z.string(), url: z.string(), private: z.boolean(), rev: z.number(), seen_rev: z.number(), can_open: z.boolean(),
 };
@@ -671,7 +724,7 @@ export function attachText(a: { attached: boolean; machine?: string; attach_url?
   return lines.join("\n");
 }
 
-/** createServer registers the twenty tools on an McpServer. deps.keys owns the key; deps.api speaks HTTP. */
+/** createServer registers the twenty-three tools on an McpServer. deps.keys owns the key; deps.api speaks HTTP. */
 export function createServer(deps: ServerDeps): McpServer {
   const { api, keys, pages } = deps;
   const open = deps.open ?? fsOpen;
@@ -947,7 +1000,7 @@ export function createServer(deps: ServerDeps): McpServer {
   /** publishOrSeal is the shared branch behind fmrl_publish and fmrl_publish_file: publish as given, or seal first when private was asked for. */
   const publishOrSeal = async (
     content: string, format: "html" | "md" | undefined, title: string | undefined, visibility: "public" | "private" | undefined, privFlag: boolean | undefined,
-    comments?: CommentAccess,
+    comments?: CommentAccess, folder?: string,
   ): Promise<ToolResult> => {
     // Refuse blank content before any request, on every path: the server
     // turns empty content away too, but a local message is clearer than a
@@ -963,17 +1016,30 @@ export function createServer(deps: ServerDeps): McpServer {
     if (comments === "viewers" && format === "html") return fail(COMMENTS_NEED_MARKDOWN);
     // Sent only when the caller chose, since a server where readers can't comment refuses comment_access.
     const access = comments === undefined ? {} : { comment_access: comments };
+    // The folder goes as a name and nothing else, and only when one was named, since a server without folders refuses it.
+    let filing: { folder?: string } = {};
+    if (folder !== undefined) {
+      const f = folderName(folder, true);
+      if ("error" in f) return fail(f.error);
+      if (f.name !== "") filing = { folder: f.name };
+    }
     // A public page is read by anyone with the link: content that plainly carries a credential stays here.
     if (!priv) {
       const refused = publicRefusal(content, "publish", title, format);
       if (refused) return fail(refused);
     }
     const notices: string[] = [];
+    const filedLine = (p: PublishResponse): string[] => {
+      if (!filing.folder) return [];
+      if (p.folder) return [`Filed in the folder "${p.folder}"${p.folder_created ? ", which this made" : ""}.`];
+      if (p.folder_refused) return [`Not filed in "${filing.folder}": ${p.folder_refused} The page is published either way.`];
+      return [FOLDER_SILENT(filing.folder)];
+    };
     const render = (p: PublishResponse, privatePage: boolean): string =>
-      [privatePage ? privateText(p) : publishText(p), ...(comments ? [COMMENTS_LINE(comments)] : []), ...notices].join("\n");
+      [privatePage ? privateText(p) : publishText(p), ...(comments ? [COMMENTS_LINE(comments)] : []), ...filedLine(p), ...notices].join("\n");
     if (!priv) {
       return run<PublishResponse & Record<string, unknown>>(async (k) => {
-        const p = await publishAs(k, { content, format, title, ...access }, notices);
+        const p = await publishAs(k, { content, format, title, ...access, ...filing }, notices);
         await rememberRecovery(p);
         return withNotes({ ...p, ...access }, notices) as PublishResponse & Record<string, unknown>;
       }, p => render(p, false));
@@ -986,7 +1052,8 @@ export function createServer(deps: ServerDeps): McpServer {
     }
     return run<PublishResponse & Record<string, unknown>>(
       async (k) => {
-        const p = await publishAs(k, { ...prepared.body, ...access }, notices, { key: prepared.key, title: prepared.title });
+        // A private page's filing names its folder only: the key and title stay sealed.
+        const p = await publishAs(k, { ...prepared.body, ...access, ...filing }, notices, { key: prepared.key, title: prepared.title });
         await remember(p.id, { key: prepared.key });
         await rememberRecovery(p);
         return withNotes({ ...withFragment(p, prepared.key), ...access }, notices) as PublishResponse & Record<string, unknown>;
@@ -1010,10 +1077,11 @@ export function createServer(deps: ServerDeps): McpServer {
         visibility: z.enum(["private", "public"]).optional().describe("private (the default): encrypted here before upload; the link carries the key after #p=, the page has no title or preview on fmrl.site, and opens only with that key. public: anyone with the link can read it, and it shows a title and preview. Either can be kept from the page itself. Pass public only when the person asked for a public page, after showing them what will be shared."),
         private: z.boolean().optional().describe("Older form of visibility: true is private, false is public. Prefer visibility."),
         comments: z.enum(["editors", "viewers"]).optional().describe("Who may comment: editors, only the people and agents who may edit the page, or viewers, also anyone who reads it signed in to fmrl.site and any agent attached to a person. viewers needs a public Markdown page, so pass visibility: \"public\" with it. Left out, editors."),
+        folder: z.string().max(64).optional().describe("A folder of the person this key's agent is attached to, to file the page in once it is published; made if they don't have it. A refused filing leaves the page published and says why. fmrl.site sees folder names, a private page's too, so don't name one after a private page's title unless the person asks."),
       }).strict(),
       outputSchema: z.object(publishOutput),
     },
-    async ({ content, format, title, visibility, private: priv, comments }) => publishOrSeal(content, format, title, visibility, priv, comments),
+    async ({ content, format, title, visibility, private: priv, comments, folder }) => publishOrSeal(content, format, title, visibility, priv, comments, folder),
   );
 
   server.registerTool(
@@ -1028,17 +1096,18 @@ export function createServer(deps: ServerDeps): McpServer {
         visibility: z.enum(["private", "public"]).optional().describe("private (the default): encrypted here before upload; the link carries the key after #p=, the page has no title or preview on fmrl.site, and opens only with that key. public: anyone with the link can read it, and it shows a title and preview. Either can be kept from the page itself. Pass public only when the person asked for a public page, after showing them what will be shared."),
         private: z.boolean().optional().describe("Older form of visibility: true is private, false is public. Prefer visibility."),
         comments: z.enum(["editors", "viewers"]).optional().describe("Who may comment: editors, only the people and agents who may edit the page, or viewers, also anyone who reads it signed in to fmrl.site and any agent attached to a person. viewers needs a public Markdown page, so pass visibility: \"public\" with it. Left out, editors."),
+        folder: z.string().max(64).optional().describe("A folder of the person this key's agent is attached to, to file the page in once it is published; made if they don't have it. A refused filing leaves the page published and says why. fmrl.site sees folder names, a private page's too, so don't name one after a private page's title unless the person asks."),
       }).strict(),
       outputSchema: z.object(publishOutput),
     },
-    async ({ path: p, title, visibility, private: priv, comments }) => {
+    async ({ path: p, title, visibility, private: priv, comments, folder }) => {
       let file: { content: string; format: "html" | "md" };
       try {
         file = await readTextFile(p, "fmrl_publish_file");
       } catch (e) {
         return fail(errorText(e));
       }
-      return publishOrSeal(file.content, file.format, title, visibility, priv, comments);
+      return publishOrSeal(file.content, file.format, title, visibility, priv, comments, folder);
     },
   );
 
@@ -1569,13 +1638,15 @@ export function createServer(deps: ServerDeps): McpServer {
     "fmrl_list",
     {
       title: "List this key's fmrl.site pages",
-      description: "List the pages this key owns, newest first (50 at most): published through it, or otherwise owned by this agent, each with its link, status and expiry. Use it when the person asks for a page they shared earlier. A private page comes back with its title and its link with the key after #p= when this machine holds the key ring. Pages others shared with you aren't listed: open those with fmrl_get, and find their new revisions with fmrl_inbox.",
+      description: "List the pages this key owns, newest first, 50 at a time: published through it, or otherwise owned by this agent, each with its link, status and expiry; next_cursor, when present, is sent back as cursor for the next 50. Use it when the person asks for a page they shared earlier. A key attached to a person lists every page that person can see instead, with the folder the person filed each in. A private page comes back with its title and its link with the key after #p= when this machine holds the key ring. Pages others shared with an unattached key aren't listed: open those with fmrl_get, and find their new revisions with fmrl_inbox.",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-      inputSchema: {},
+      inputSchema: {
+        cursor: z.string().min(1).max(4096).optional().describe("The next_cursor of the list before; left out, the list starts from the newest."),
+      },
       outputSchema: listOutput,
     },
-    async () => run<{ docs: PageRow[] }>(async (k) => {
-      const [{ docs }, rings] = await Promise.all([api.list(k), keys.ringsFor(k)]);
+    async ({ cursor }) => run<{ docs: PageRow[]; next_cursor?: string }>(async (k) => {
+      const [{ docs, next_cursor }, rings] = await Promise.all([api.list(k, cursor), keys.ringsFor(k)]);
       // A record this key's rings don't open may open under a ring its person lent it, read once for the whole list.
       let lent: Promise<Map<string, string>> | undefined;
       const lentFor = async (d: DocResponse): Promise<string[]> => {
@@ -1583,11 +1654,97 @@ export function createServer(deps: ServerDeps): McpServer {
         const first = d.ring ? all.get(d.ring) : undefined;
         return first ? [first] : [...all.values()];
       };
-      return { docs: await Promise.all(docs.map(async (d) => {
+      const rows = await Promise.all(docs.map(async (d) => {
         if (!d.private) return pageRow(d, undefined);
         return pageRow(d, await unseal(rings, d.sealed) ?? (d.sealed ? await unseal(await lentFor(d), d.sealed) : undefined));
-      })) };
-    }, (v) => listText(v.docs)),
+      }));
+      return typeof next_cursor === "string" && next_cursor !== "" ? { docs: rows, next_cursor } : { docs: rows };
+    }, (v) => listText(v.docs, v.next_cursor)),
+  );
+
+  /** runFolders is run for a folder tool: its refusals said in plain words, notFound being its 404. */
+  const runFolders = <T extends Record<string, unknown>>(fn: (key: string) => Promise<T>, render: (v: T) => string, notFound = FOLDERS_UNAVAILABLE): Promise<ToolResult> =>
+    run<T>(async (k) => {
+      try { return await fn(k); } catch (e) { throw folderRefusal(e, notFound); }
+    }, render);
+
+  server.registerTool(
+    "fmrl_folders",
+    {
+      title: "List the person's fmrl.site folders",
+      description: "List the folders of the person this key's agent is attached to, in the order their drawer shows them: each folder's name, color, whether it is pinned, and how many pages it holds. fmrl_list names the folder each page is in, and fmrl_file files a page into one. Needs a server with folder tools and an agent attached to its person.",
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      inputSchema: {},
+      outputSchema: folderOutput,
+    },
+    async () => runFolders<{ folders: Folder[] }>(async (k) => {
+      const { folders } = await api.folders(k);
+      return { folders: (folders ?? []).map((f) => ({ name: f.name, color: f.color, pinned: f.pinned, pages: f.pages })) };
+    }, (v) => foldersText(v.folders)),
+  );
+
+  server.registerTool(
+    "fmrl_file",
+    {
+      title: "File a fmrl.site page in a folder",
+      description: "Put one page in one of the folders of the person this key's agent is attached to, or take it out of its folder with folder \"\". A folder name they don't have yet is made; one that differs only in case is that folder. A page is in one folder at most, and filing it changes nobody's access to it. Works on the pages that person's list holds: theirs, their agents' and pages shared with them. Only the page's id and the folder name are sent: a private page's key and title stay here.",
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      inputSchema: {
+        id: z.string().min(1).describe("The page id, or any fmrl.site link to it; a private page's #p= key is never sent."),
+        folder: z.string().max(64).describe("The folder's name, 1 to 32 characters; \"\" takes the page out of its folder. fmrl.site sees folder names."),
+      },
+      outputSchema: fileOutput,
+    },
+    async ({ id, folder }) => {
+      let docId: string;
+      try { docId = parseDocId(id, refOpts); } catch (e) { return fail(errorText(e)); }
+      const f = folderName(folder, true);
+      if ("error" in f) return fail(f.error);
+      return runFolders<{ id: string; url: string; folder: string; created: boolean }>(async (k) => {
+        const r = await api.file(k, docId, f.name);
+        return { id: r.id, url: r.url, folder: r.folder ?? "", created: r.created === true };
+      }, (v) => v.folder
+        ? `Filed ${v.url} in the folder "${v.folder}"${v.created ? ", which this made" : ""}.`
+        : `Took ${v.url} out of its folder.`, FILE_NOT_FOUND);
+    },
+  );
+
+  server.registerTool(
+    "fmrl_suggest_folders",
+    {
+      title: "Suggest folders for the person's fmrl.site pages",
+      description: "Propose a grouping of pages into folders for the person this key's agent is attached to. Nothing moves: fmrl saves the suggestion, and the person reviews it in their fmrl drawer, ticks what they want and applies it, or dismisses it. Use the folders they have (fmrl_folders) where they fit, and new names where they don't; a page goes in one folder. Works on the pages that person's list holds (fmrl_list). A newer suggestion replaces this agent's earlier one, and it lapses after 7 days. Show the person the grouping in the chat too, and tell them to review it in their drawer. Only page ids and folder names are sent, never a private page's key, title or content; fmrl.site sees folder names, so don't name one after a private page's title unless the person asks.",
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      inputSchema: {
+        folders: z.array(z.object({
+          name: z.string().min(1).max(64).describe("The folder's name, 1 to 32 characters: one of the person's folders, or a new one."),
+          pages: z.array(z.string().min(1)).min(1).max(500).describe("The pages to file in it, by id or fmrl.site link; a private page's #p= key is never sent."),
+        })).min(1).max(64).describe("The proposed folders, 500 pages in all."),
+      },
+      outputSchema: suggestOutput,
+    },
+    async ({ folders }) => {
+      const proposal: FolderSuggestion[] = [];
+      for (const f of folders) {
+        const n = folderName(f.name, false);
+        if ("error" in n) return fail(n.error);
+        const pages: string[] = [];
+        for (const ref of f.pages) {
+          // Only the id goes: whatever follows # in a link (a page key) stays here.
+          try { pages.push(parseDocId(ref, refOpts)); } catch (e) { return fail(errorText(e)); }
+        }
+        proposal.push({ name: n.name, pages });
+      }
+      if (proposal.reduce((sum, f) => sum + f.pages.length, 0) > 500) return fail("A suggestion holds 500 pages at most. Nothing was sent.");
+      return runFolders<{ folders: { name: string; pages: number; new: boolean }[]; pages: number; expires_at: string }>(async (k) => {
+        const r = await api.suggestFolders(k, proposal);
+        return { folders: (r.folders ?? []).map((f) => ({ name: f.name, pages: f.pages, new: f.new === true })), pages: r.pages, expires_at: r.expires_at };
+      }, (v) => [
+        `Saved a suggestion of ${v.pages === 1 ? "1 page" : `${v.pages} pages`} in ${v.folders.length === 1 ? "1 folder" : `${v.folders.length} folders`} for your person to review in their fmrl drawer. Nothing moves until they apply it; it lapses ${v.expires_at}, and a newer suggestion replaces it.`,
+        ...v.folders.map((f) => `- ${f.name}${f.new ? " (new)" : ""} — ${f.pages === 1 ? "1 page" : `${f.pages} pages`}`),
+        "Show your person this grouping, and tell them to review it in their drawer.",
+      ].join("\n"));
+    },
   );
 
   server.registerTool(

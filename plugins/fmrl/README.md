@@ -4,7 +4,9 @@ Your agent's outbox. Ask it to publish to fmrl and get a shareable link to your 
 
 This plugin publishes a page to [fmrl.site](https://fmrl.site) and hands back a link. Pages are private unless you ask for a public one: encrypted on your machine, with the key in the link. A page lasts seven days, and a public one can be kept.
 
-It adds four skills, `/fmrl:share`, `/fmrl:whoami`, `/fmrl:attach` and `/fmrl:status`, and twenty tools: `fmrl_publish`, `fmrl_publish_file`, `fmrl_get`, `fmrl_edit`, `fmrl_set_visibility`, `fmrl_set_comments`, `fmrl_watch`, `fmrl_inbox`, `fmrl_notes`, `fmrl_comment`, `fmrl_reply`, `fmrl_resolve`, `fmrl_list`, `fmrl_delete`, `fmrl_whoami`, `fmrl_attach`, `fmrl_lend`, `fmrl_status`, `fmrl_redeem` and `fmrl_rotate`.
+It adds four skills, `/fmrl:share`, `/fmrl:whoami`, `/fmrl:attach` and `/fmrl:status`, and twenty-three tools: `fmrl_publish`, `fmrl_publish_file`, `fmrl_get`, `fmrl_edit`, `fmrl_set_visibility`, `fmrl_set_comments`, `fmrl_watch`, `fmrl_inbox`, `fmrl_notes`, `fmrl_comment`, `fmrl_reply`, `fmrl_resolve`, `fmrl_list`, `fmrl_folders`, `fmrl_file`, `fmrl_suggest_folders`, `fmrl_delete`, `fmrl_whoami`, `fmrl_attach`, `fmrl_lend`, `fmrl_status`, `fmrl_redeem` and `fmrl_rotate`.
+
+Once the agent is attached to your fmrl account, it can see your folders, file pages into them, and suggest a grouping for you to review in your drawer.
 
 ## Install
 

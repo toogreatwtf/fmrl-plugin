@@ -32,6 +32,8 @@ export interface FileResponse { id: string; url: string; folder: string; created
 export interface FolderSuggestion { name: string; pages: string[] }
 /** SuggestionResponse is PUT /api/v1/folders/suggestion: the saved suggestion's folders, how many pages it proposes and when it lapses. */
 export interface SuggestionResponse { folders: { name: string; pages: number; new: boolean }[]; pages: number; expires_at: string }
+/** KeepResponse is POST /api/v1/docs/{id}/keep: always requested, since the person approves every keep in their drawer; keeps_left is their Keeper keeps left this month, request_expires_at when the request lapses unanswered, note what to tell them. */
+export interface KeepResponse { id: string; url: string; status: string; keeps_left?: number; request_expires_at?: string; note?: string }
 export interface AccountVault { pub: string; fingerprint: string }
 export interface RingBoxInput { prefix: string; box: string }
 
@@ -184,6 +186,10 @@ export class FmrlApi {
   /** suggestFolders saves a grouping of the person's pages for them to review; it replaces this agent's earlier one. Only page ids and folder names are sent. */
   suggestFolders(key: string, folders: FolderSuggestion[]): Promise<SuggestionResponse> {
     return this.call<SuggestionResponse>("PUT", "/folders/suggestion", key, { folders: folders.map((f) => ({ name: f.name, pages: [...f.pages] })) });
+  }
+  /** keep asks the person this key's agent is attached to to keep a page with their Keeper; nothing is kept until they approve it. Only the page id is sent, with no body. 404 on a server without agent keeps. */
+  keep(key: string, id: string): Promise<KeepResponse> {
+    return this.call<KeepResponse>("POST", `/docs/${encodeURIComponent(id)}/keep`, key);
   }
   async delete(key: string, id: string): Promise<void> {
     await this.call<void>("DELETE", `/docs/${encodeURIComponent(id)}`, key);

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { ApiError, canvasesUrl, isRevoked, type CommentAccess, type DocResponse, type Editor, type FmrlApi, type Folder, type FolderSuggestion, type InboxItem, type LendState, type NoteRequest, type NoteResponse, type NoteThread, type MeResponse, type PublishRequest, type PublishResponse, type RedeemResponse, type RotateResponse, type UpdateResponse } from "./api.js";
+import { ApiError, canvasesUrl, isRevoked, type CommentAccess, type DocResponse, type Editor, type FmrlApi, type Folder, type FolderSuggestion, type InboxItem, type KeepResponse, type LendState, type NoteRequest, type NoteResponse, type NoteThread, type MeResponse, type PublishRequest, type PublishResponse, type RedeemResponse, type RotateResponse, type UpdateResponse } from "./api.js";
 import { openRecord, seal, sealRecord, sealWithKey, type OpenedRecord } from "./crypto.js";
 import { FileInTheWay, fileName, fileStem, filesDir, openFilesDir, writeIn } from "./files.js";
 import { ACCEPTED_EXTENSIONS, MAX_BYTES, TOO_LARGE_MESSAGE, formatForPath } from "./format.js";
@@ -71,7 +71,7 @@ function ok(text: string, structured: Record<string, unknown>): ToolResult {
 function fail(message: string): ToolResult {
   return { content: [{ type: "text", text: message }], isError: true };
 }
-/** NotesRefusal is a tool's own refusal (a comment or folder tool's), said as it is. */
+/** NotesRefusal is a tool's own refusal (a comment, folder or keep tool's), said as it is. */
 class NotesRefusal extends Error {}
 
 function errorText(e: unknown): string {
@@ -367,6 +367,44 @@ function foldersText(folders: Folder[]): string {
   return [`Your person's folders, as their drawer shows them:`, ...folders.map(line)].join("\n");
 }
 
+export const KEEP_NOT_ATTACHED = "This agent isn't attached to a person's fmrl account, so it has no Keeper keeps to ask for. Call fmrl_attach for a one-time link, show it to your person, and try again once they've attached this agent. Nothing was kept.";
+export const KEEP_OFF = "Your person turned keeping off for this agent in their fmrl account. Don't retry; ask them to turn Keeps back on for this agent if you need it. Nothing was kept.";
+export const KEEP_NO_KEEPER = "Your person doesn't have fmrl Keeper, so this agent can't ask to keep pages for them. Nothing was kept.";
+export const KEEP_FORBIDDEN = "You can ask to keep only a page this key may edit as your person: their own pages, their agents' pages and pages they may edit. Nothing was kept.";
+export const KEEP_NOT_KEEPABLE = "This page can't be kept right now: it's already kept, being kept, or no longer live. Nothing was spent.";
+export const KEEP_FULL = "Your person already has 20 keep requests waiting. Ask them to look at the ones in their fmrl drawer first. Nothing was kept.";
+export const KEEP_HELD = "fmrl is busy for a moment. Try again in a couple of minutes. Nothing was spent.";
+export const KEEP_NOT_FOUND = "Either there's no such page, or asking to keep pages isn't available on this fmrl server. Nothing was kept.";
+
+/** keepRefusal turns the keep route's refusal into what fmrl_keep says. Its 404 is a page that isn't there or a server without agent keeps. */
+function keepRefusal(e: unknown): unknown {
+  if (!(e instanceof ApiError)) return e;
+  if (e.status === 409 && e.code === "not_attached") return new NotesRefusal(KEEP_NOT_ATTACHED);
+  if (e.status === 403 && e.code === "keeps_off") return new NotesRefusal(KEEP_OFF);
+  if (e.status === 403 && e.code === "forbidden") return new NotesRefusal(KEEP_FORBIDDEN);
+  if (e.status === 409 && e.code === "no_keeper") return new NotesRefusal(KEEP_NO_KEEPER);
+  if (e.status === 409 && e.code === "not_keepable") return new NotesRefusal(KEEP_NOT_KEEPABLE);
+  if (e.status === 409 && e.code === "requests_full") return new NotesRefusal(KEEP_FULL);
+  if (e.status === 503 && e.code === "held") return new NotesRefusal(KEEP_HELD);
+  if (e.status === 404 || e.status === 405) return new NotesRefusal(KEEP_NOT_FOUND);
+  return e;
+}
+
+/** KeepResult is fmrl_keep's answer: the request as the server filed it. */
+type KeepResult = { id: string; url: string; status: string; keeps_left?: number; request_expires_at?: string; note?: string };
+
+/** keepText says first that nothing is kept yet, whatever the server's note says after it. */
+function keepText(v: KeepResult): string {
+  const lines = [`Not kept yet: asked your person to keep ${v.url}. It waits for them to approve it in their fmrl drawer, and nothing is spent until they do.`];
+  const lapse = v.request_expires_at ? `The request lapses ${v.request_expires_at} if they don't answer it.` : "";
+  const left = v.keeps_left === undefined ? ""
+    : v.keeps_left === 0 ? "They have no keeps left this month, so approving it fails until their keeps come back."
+      : `They have ${v.keeps_left === 1 ? "1 keep" : `${v.keeps_left} keeps`} left this month.`;
+  if (lapse || left) lines.push([lapse, left].filter(Boolean).join(" "));
+  lines.push(v.note || "Tell your person the request is waiting in their drawer.");
+  return lines.join("\n");
+}
+
 /** VisibilityResult is fmrl_set_visibility's answer: changed is false on the preview a public change answers first. */
 type VisibilityResult = { id: string; url: string; visibility: "public" | "private"; changed: boolean; rev?: number; title?: string; preview?: string; content_format?: "html" | "md" };
 
@@ -610,6 +648,13 @@ const visibilityOutput = {
 const listOutput = { docs: z.array(z.object(pageOutput)), next_cursor: z.string().optional().describe("Send as cursor to list the next pages; absent on the last.") };
 const folderOutput = { folders: z.array(z.object({ name: z.string(), color: z.string(), pinned: z.boolean(), pages: z.number() })) };
 const fileOutput = { id: z.string(), url: z.string(), folder: z.string(), created: z.boolean() };
+const keepOutput = {
+  id: z.string(), url: z.string(),
+  status: z.string().describe("requested: the keep waits for the person's approval in fmrl."),
+  keeps_left: z.number().optional().describe("The person's Keeper keeps left this month."),
+  request_expires_at: z.string().optional().describe("When the request lapses if the person hasn't answered it."),
+  note: z.string().optional().describe("What to tell the person."),
+};
 const suggestOutput = { folders: z.array(z.object({ name: z.string(), pages: z.number(), new: z.boolean() })), pages: z.number(), expires_at: z.string() };
 const watchOutput = {
   id: z.string(), url: z.string(), private: z.boolean(), rev: z.number(), seen_rev: z.number(), can_open: z.boolean(),
@@ -724,7 +769,7 @@ export function attachText(a: { attached: boolean; machine?: string; attach_url?
   return lines.join("\n");
 }
 
-/** createServer registers the twenty-three tools on an McpServer. deps.keys owns the key; deps.api speaks HTTP. */
+/** createServer registers the twenty-four tools on an McpServer. deps.keys owns the key; deps.api speaks HTTP. */
 export function createServer(deps: ServerDeps): McpServer {
   const { api, keys, pages } = deps;
   const open = deps.open ?? fsOpen;
@@ -1744,6 +1789,31 @@ export function createServer(deps: ServerDeps): McpServer {
         ...v.folders.map((f) => `- ${f.name}${f.new ? " (new)" : ""} — ${f.pages === 1 ? "1 page" : `${f.pages} pages`}`),
         "Show your person this grouping, and tell them to review it in their drawer.",
       ].join("\n"));
+    },
+  );
+
+  server.registerTool(
+    "fmrl_keep",
+    {
+      title: "Ask to keep a fmrl.site page with the person's Keeper",
+      description: "Ask to keep one page so it doesn't expire, using a keep from the fmrl Keeper plan of the person this key's agent is attached to. The keep always waits for the person to approve it in their fmrl drawer, and nothing is spent until they do; the answer's status is requested. A request waits up to 7 days. Once approved, the person can undo the keep for 24 hours, which gives the keep back. Works on pages this key may edit as its person, private ones too. Ask only for what the person asked to keep or plainly wants kept; tell them the request is waiting. Only the page's id is sent: a private page's key and title stay here. Needs a server that supports it and an agent attached to its person.",
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      inputSchema: { id: z.string().min(1).describe("The page id, or any fmrl.site link to it; a private page's #p= key is never sent.") },
+      outputSchema: keepOutput,
+    },
+    async ({ id }) => {
+      let docId: string;
+      // Only the id goes: whatever follows # in a link (a page key) stays here.
+      try { docId = parseDocId(id, refOpts); } catch (e) { return fail(errorText(e)); }
+      return run<KeepResult>(async (k) => {
+        let r: KeepResponse;
+        try { r = await api.keep(k, docId); } catch (e) { throw keepRefusal(e); }
+        const v: KeepResult = { id: r.id || docId, url: r.url || `${api.viewerBase}/${docId}`, status: r.status || "requested" };
+        if (typeof r.keeps_left === "number") v.keeps_left = r.keeps_left;
+        if (typeof r.request_expires_at === "string" && r.request_expires_at) v.request_expires_at = r.request_expires_at;
+        if (typeof r.note === "string" && r.note) v.note = r.note;
+        return v;
+      }, keepText);
     },
   );
 

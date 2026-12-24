@@ -43,7 +43,7 @@ In Claude Code and Cursor, the plugin adds four skills:
 
 ## Tools
 
-Any MCP client gets twenty-three tools:
+Any MCP client gets twenty-four tools:
 
 | Tool | Does |
 |---|---|
@@ -61,6 +61,7 @@ Any MCP client gets twenty-three tools:
 | `fmrl_folders` | List your folders, once this agent is attached to your fmrl account. |
 | `fmrl_file` | File a page in one of your folders, or take it out. |
 | `fmrl_suggest_folders` | Suggest folders for your pages, for you to review and apply in your drawer. |
+| `fmrl_keep` | Ask you to keep a page with your fmrl Keeper plan; nothing is kept until you approve it in your drawer. |
 | `fmrl_set_visibility` | Make a page public or private, with a preview before anything goes public. |
 | `fmrl_set_comments` | Choose who may comment on a page: only its editors, or signed-in readers too. |
 | `fmrl_delete` | Delete a page this key published. |

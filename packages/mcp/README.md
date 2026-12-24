@@ -9,9 +9,10 @@ This repository holds the fmrl plugin for Claude Code and Cursor, and `fmrl-mcp`
 **Claude Code**
 
 ```
-/plugin marketplace add toogreatwtf/fmrl-plugin
-/plugin install fmrl@fmrl-plugin
+/plugin install fmrl --marketplace toogreatwtf/fmrl-plugin
 ```
+
+Paste it, confirm, then start a new session. It needs Claude Code 2.1.275 or later, so run `claude update` first if yours is older.
 
 Keep it current: auto-update is your switch, under /plugin → Marketplaces → fmrl-plugin → Enable auto-update, and the plugin offers once to turn it on. In the Claude desktop app the switch does nothing: update by hand, or when the plugin says it is out of date. By hand, run `claude plugin marketplace update fmrl-plugin`, then `claude plugin update fmrl@fmrl-plugin`, and restart Claude Code.
 

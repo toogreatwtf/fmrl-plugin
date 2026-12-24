@@ -906,7 +906,7 @@ describe("tools", () => {
     const { id: privId, url: privUrl } = priv.structuredContent as { id: string; url: string };
     const r = await call("fmrl_list");
     expect(text(r).split("\n")).toEqual([
-      "2 pages on this key, newest first:",
+      "2 pages this key can see, newest first:",
       `- Quiet — ${privUrl} — expires 2026-09-15T12:00:00Z`,
       `- https://fmrl.test/${pubId} — expires 2026-09-15T12:00:00Z`,
     ]);
@@ -932,7 +932,7 @@ describe("tools", () => {
     doc("cccccccccccc", { sealed: await sealRecord(oldRing, "B".repeat(43), "Before"), status: "quarantined" });
     doc("dddddddddddd", { owner: "fmrl_" + "Z".repeat(32) });
     expect(text(await call("fmrl_list")).split("\n")).toEqual([
-      "4 pages on this key, newest first:",
+      "4 pages this key can see, newest first:",
       `- Before — https://fmrl.test/cccccccccccc#p=${"B".repeat(43)} — expires 2026-09-15T12:00:00Z, quarantined`,
       "- private page (key not held here) — https://fmrl.test/bbbbbbbbbbbb — expires 2026-09-15T12:00:00Z",
       "- private page (key not held here) — https://fmrl.test/aaaaaaaaaaaa — expires 2026-09-15T12:00:00Z",

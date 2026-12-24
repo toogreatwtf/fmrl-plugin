@@ -418,8 +418,8 @@ function listText(rows: PageRow[], next?: string): string {
   if (rows.length === 0 && !next) return LIST_EMPTY;
   const count = rows.length === 1 ? "1 page" : `${rows.length} pages`;
   const head = next
-    ? `${count} on this key, newest first:`
-    : `${count} on this key, newest first${rows.length >= 50 ? " (the newest 50)" : ""}:`;
+    ? `${count} this key can see, newest first:`
+    : `${count} this key can see, newest first${rows.length >= 50 ? " (the newest 50)" : ""}:`;
   return [head, ...rows.map(listLine), ...(next ? [LIST_MORE(next)] : [])].join("\n");
 }
 export const UNNAMED_LINE = "Unnamed: set FMRL_AGENT_NAME to name the revisions this key makes.";

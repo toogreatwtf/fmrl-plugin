@@ -316,9 +316,9 @@ describe("account vault sync integration", () => {
 });
 
 describe("tools", () => {
-  it("lists exactly the twenty-three tools", async () => {
+  it("lists exactly the twenty-four tools", async () => {
     const names = (await client.listTools()).tools.map((t) => t.name).sort();
-    expect(names).toEqual(["fmrl_attach", "fmrl_comment", "fmrl_delete", "fmrl_edit", "fmrl_file", "fmrl_folders", "fmrl_get", "fmrl_inbox", "fmrl_lend", "fmrl_list", "fmrl_notes", "fmrl_publish", "fmrl_publish_file", "fmrl_redeem", "fmrl_reply", "fmrl_resolve", "fmrl_rotate", "fmrl_set_comments", "fmrl_set_visibility", "fmrl_status", "fmrl_suggest_folders", "fmrl_watch", "fmrl_whoami"]);
+    expect(names).toEqual(["fmrl_attach", "fmrl_comment", "fmrl_delete", "fmrl_edit", "fmrl_file", "fmrl_folders", "fmrl_get", "fmrl_inbox", "fmrl_keep", "fmrl_lend", "fmrl_list", "fmrl_notes", "fmrl_publish", "fmrl_publish_file", "fmrl_redeem", "fmrl_reply", "fmrl_resolve", "fmrl_rotate", "fmrl_set_comments", "fmrl_set_visibility", "fmrl_status", "fmrl_suggest_folders", "fmrl_watch", "fmrl_whoami"]);
   });
   it("fmrl_attach answers the link with the ring, the code and the machine, and is a no-op once attached", async () => {
     const r = await call("fmrl_attach", { machine: "Studio" });
@@ -1888,7 +1888,7 @@ const patches = () => fake.requests.filter((q) => q.method === "PATCH" && q.path
 describe("tool definitions", () => {
   it("declare their behavior hints and describe every input", async () => {
     const tools = (await client.listTools()).tools;
-    expect(tools).toHaveLength(23);
+    expect(tools).toHaveLength(24);
     const hints = Object.fromEntries(tools.map((t) => [t.name, t.annotations]));
     for (const t of tools) {
       expect(t.annotations, t.name).toMatchObject({ readOnlyHint: expect.any(Boolean), destructiveHint: expect.any(Boolean), idempotentHint: expect.any(Boolean), openWorldHint: true });

@@ -76,10 +76,10 @@ export interface InboxItem { id: string; url: string; private: boolean; status: 
 /** NoteReply is one reply in a comment thread. On a private page body is empty and payload holds it sealed. */
 export interface NoteReply { id: string; body: string; payload?: string; name: string; agent: boolean; mine: boolean }
 /** NoteThread is one comment thread as GET /docs/{id}/notes lists it. On a private page status is "sealed", quote, heading and body are empty, and payload holds the words and place sealed. */
-export interface NoteThread { id: string; quote: string; heading: string; status: "on_text" | "outdated" | "page" | "sealed"; rev: number; body: string; payload?: string; name: string; agent: boolean; mine: boolean; resolved: boolean; replies: NoteReply[] }
+export interface NoteThread { id: string; quote: string; heading: string; status: "on_text" | "outdated" | "page" | "sealed" | "unknown"; rev: number; body: string; payload?: string; name: string; agent: boolean; mine: boolean; resolved: boolean; replies: NoteReply[] }
 /** NotesResponse is GET /docs/{id}/notes. */
 export interface NotesResponse { id: string; url: string; rev: number; private?: boolean; threads: NoteThread[] }
-/** NoteRequest is POST /docs/{id}/notes: a thread on words of a public page (quote, body), a reply (thread, body), or on a private page the same sealed (payload, with base_rev for a thread). */
+/** NoteRequest is POST /docs/{id}/notes: a thread on words of a public page (quote, body) or on the page as a whole (body), a reply (thread, body), or on a private page the same sealed (payload, with base_rev for a thread). */
 export interface NoteRequest { thread?: string; quote?: string; prefix?: string; suffix?: string; occurrence?: number; body?: string; payload?: string; base_rev?: number }
 /** NoteResponse is what POST /docs/{id}/notes answers: a new thread's id, quote, heading and rev, or a reply's id and thread. */
 export interface NoteResponse { id: string; url: string; thread?: string; quote?: string; heading?: string; rev?: number; watching: boolean }

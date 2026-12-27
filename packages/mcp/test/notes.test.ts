@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { canvasAssets } from "../src/highlight.js";
 import { toHTML, wrapDocument } from "../src/markdown.js";
-import { commentsShow, MAX_QUOTE, noteData, openNote, PageText, QuoteError, sealNote } from "../src/notes.js";
+import { MAX_QUOTE, noteData, openNote, PageText, QuoteError, sealNote } from "../src/notes.js";
 
 // fixtures/text-index.json is shared with the server: a page body and the text
 // fmrl.site's viewer indexes from it in the browser. Comments on a private
@@ -121,25 +121,6 @@ describe("locate", () => {
     const at = Date.now();
     expect(t.locate({ quote: "a", prefix: "", suffix: "", start: -1 })).toEqual({ found: true, heading: "Big" });
     expect(Date.now() - at).toBeLessThan(2000);
-  });
-});
-
-describe("commentsShow", () => {
-  it("shows comments on a page this plugin rendered", () => {
-    expect(commentsShow(wrapDocument(toHTML("# Hi\n\n```js\nx\n```\n"), "Hi"), [canvasAssets.copyJS])).toBe(true);
-  });
-
-  it("doesn't on a page that could run code of its own", () => {
-    for (const html of [
-      "<p>x</p><script>alert(1)</script>",
-      "<p>x</p><script src=a.js></script>",
-      "<p onclick=x>x</p>",
-      "<a href=' javascript:x'>x</a>",
-      "<iframe src=a></iframe>",
-      "<template><script>x</script></template>",
-      "<!-- a comment first --><p>x</p>",
-    ]) expect(commentsShow(html, [canvasAssets.copyJS]), html).toBe(false);
-    expect(commentsShow('<p>x</p><script type="application/json">{}</script>', [])).toBe(true);
   });
 });
 

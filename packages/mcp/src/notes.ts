@@ -413,63 +413,6 @@ function commonStart(x: string, y: string): number {
   return n;
 }
 
-// ---------------------------------------------------------- whether comments show
-
-// A script runs only when its type is empty, a JavaScript MIME type, module,
-// importmap or speculationrules; any other type is a data block the browser
-// never runs, like a private Markdown page's source block. A type with
-// parameters counts as code, to err on the side of off.
-const CODE_TYPES = new Set(["", "module", "importmap", "speculationrules", "application/ecmascript", "application/javascript",
-  "application/x-ecmascript", "application/x-javascript", "text/ecmascript", "text/javascript", "text/javascript1.0",
-  "text/javascript1.1", "text/javascript1.2", "text/javascript1.3", "text/javascript1.4", "text/javascript1.5", "text/jscript",
-  "text/livescript", "text/x-ecmascript", "text/x-javascript"]);
-const EMBEDS = new Set(["iframe", "frame", "frameset", "object", "embed", "applet", "portal", "fencedframe"]);
-
-function textOf(n: ParentNode): string {
-  let s = "";
-  for (const c of n.childNodes) {
-    if (c.nodeName === "#text") s += (c as DefaultTreeAdapterMap["textNode"]).value;
-    else if (isElement(c)) s += textOf(c);
-  }
-  return s;
-}
-
-function runsOwnCode(n: ParentNode, own: readonly string[]): boolean {
-  for (const c of n.childNodes) {
-    if (!isElement(c)) continue;
-    if (EMBEDS.has(c.tagName)) return true;
-    if (c.tagName === "script") {
-      const type = (c.attrs.find((a) => a.name === "type")?.value ?? "").trim().toLowerCase();
-      const runs = CODE_TYPES.has(type) || type.includes(";");
-      if (runs && (c.attrs.some((a) => a.name === "src") || !own.includes(textOf(c)))) return true;
-    }
-    for (const a of c.attrs) {
-      if (/^on/i.test(a.name)) return true;
-      if (/^javascript:/i.test(a.value.replace(/[\u0000- ]/g, ""))) return true;
-    }
-    if (c.tagName === "template" && runsOwnCode((c as DefaultTreeAdapterMap["template"]).content, own)) return true;
-    if (runsOwnCode(c, own)) return true;
-  }
-  return false;
-}
-
-/**
- * commentsShow is whether the viewer shows comments on a private page with
- * this HTML. It doesn't on a page that could run code of its own (a script
- * that isn't fmrl's own, an inline handler, a javascript: link, or an
- * embedded document), since that code would share the frame with the
- * comments, nor on one that opens with an HTML comment. own is the exact text
- * of the scripts fmrl's own pages carry.
- */
-export function commentsShow(html: string, own: readonly string[]): boolean {
-  if (/^\s*<!--/.test(html)) return false;
-  try {
-    return !runsOwnCode(parse(html), own);
-  } catch {
-    return false;
-  }
-}
-
 // ---------------------------------------------------------- sealing
 
 const SEALED_PREFIX = "s1.";

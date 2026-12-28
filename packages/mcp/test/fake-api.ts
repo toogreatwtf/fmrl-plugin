@@ -29,7 +29,7 @@ export interface FakeDoc {
   commentAccess?: "editors" | "viewers";
 }
 /** FakeNote is one stored comment or reply. */
-export interface FakeNote { id: string; thread?: string; payload: string; name: string; agent: boolean; author: string; resolved: boolean; rev: number }
+export interface FakeNote { id: string; thread?: string; payload: string; name: string; agent: boolean; author: string; resolved: boolean; rev: number; unchecked?: boolean }
 /** hangingFetch never answers, but honours the request's AbortSignal as fetch does: when the signal fires it rejects with a TimeoutError. A fake that ignored the signal would hide a timeout that works. */
 export const hangingFetch = ((_url: unknown, init?: RequestInit) => new Promise<Response>((_, reject) => {
   init?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" })));
@@ -355,7 +355,7 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
       if (b.comment_access !== undefined) {
         if (!api.readerComments) return fail(res, 400, "bad_request", "comment_access isn't taken here: readers can't comment on this server.");
         if (b.comment_access !== "editors" && b.comment_access !== "viewers") return fail(res, 400, "bad_request", "comment_access must be editors or viewers.");
-        if (b.comment_access === "viewers" && (b.encrypted === true || detectFormat(b.content, false, b.format) !== "md")) return fail(res, 400, "bad_request", "Readers can comment only on a public Markdown page.");
+        if (b.comment_access === "viewers" && b.encrypted === true) return fail(res, 400, "bad_request", "Readers can comment only on a public page.");
       }
       const used = api.publishes.get(key) ?? 0;
       if (used >= api.quota) return fail(res, 402, "quota_exhausted", "This key has used its free publishes for the month; it resets at 2026-10-01T00:00:00Z.", { resets_at: "2026-10-01T00:00:00Z" });
@@ -748,10 +748,9 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
       if (!key) return unauthorized();
       const d = api.docs.get(notesMatch[1]);
       if (!d || d.removed) return fail(res, 404, "not_found", "No page with that id.");
-      // A key that may not edit still comments where the page is open to readers' comments and its agent is attached to a person (public Markdown pages only), but never resolves.
-      const openToReaders = api.readerComments === true && !d.encrypted && d.format === "md" && d.commentAccess === "viewers" && api.linked.has(key) && !notesMatch[2];
+      // A key that may not edit still comments where the page is open to readers' comments and its agent is attached to a person (public pages only), but never resolves.
+      const openToReaders = api.readerComments === true && !d.encrypted && d.commentAccess === "viewers" && api.linked.has(key) && !notesMatch[2];
       if (d.owner !== key && !d.readers?.has(key) && !openToReaders) return fail(res, 403, "forbidden", "Only people and agents who may edit a page see its comments, and this key may not edit that page.");
-      if (!d.encrypted && d.format !== "md") return fail(res, 422, "not_markdown", "Comments work on Markdown pages only, and this page is HTML.");
       d.notes = d.notes ?? [];
       const url_ = `https://fmrl.test/${d.id}`;
       const rev = d.rev ?? 1;
@@ -765,7 +764,7 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
         const threads = d.notes.filter((n) => !n.thread && (all || !n.resolved)).map((n) => {
           const v = view(n);
           return {
-            id: v.id, quote: v.quote, heading: "", status: d.encrypted ? "sealed" : v.anchored ? "on_text" : "page", rev: v.rev, body: v.body,
+            id: v.id, quote: v.quote, heading: "", status: d.encrypted ? "sealed" : n.unchecked ? "unknown" : v.anchored ? "on_text" : "page", rev: v.rev, body: v.body,
             ...(v.payload ? { payload: v.payload } : {}), name: v.name, agent: v.agent, mine: v.mine, resolved: v.resolved,
             replies: d.notes!.filter((r) => r.thread === n.id).map((r) => { const rv = view(r); return { id: rv.id, body: rv.body, ...(rv.payload ? { payload: rv.payload } : {}), name: rv.name, agent: rv.agent, mine: rv.mine }; }),
           };
@@ -791,13 +790,13 @@ export async function startFakeApi({ oneLiveAttach = false } = {}): Promise<Fake
         note.payload = b.payload!;
       } else {
         if (b.payload !== undefined) return fail(res, 400, "bad_request", "payload is for a private page's sealed comment.");
-        note.payload = JSON.stringify(b.thread ? { body: b.body } : { anchor: { quote: b.quote, prefix: "", suffix: "", start: 0 }, body: b.body });
+        note.payload = JSON.stringify(b.thread ? { body: b.body } : b.quote === undefined ? { body: b.body } : { anchor: { quote: b.quote, prefix: "", suffix: "", start: 0 }, body: b.body });
       }
       if (b.base_rev && b.base_rev !== rev) return fail(res, 409, "conflict", "The page changed since base_rev.", { rev });
       d.notes.push(note);
       const watching = d.watchers?.has(key) || watchCount(api, key) < api.watchLimit;
       if (watching && !d.watchers?.has(key)) (d.watchers ??= new Map()).set(key, rev);
-      return json(res, 201, b.thread ? { id: note.id, thread: b.thread, url: url_, watching } : { id: note.id, url: url_, quote: d.encrypted ? "" : b.quote, heading: "", rev, watching });
+      return json(res, 201, b.thread ? { id: note.id, thread: b.thread, url: url_, watching } : { id: note.id, url: url_, quote: d.encrypted ? "" : b.quote ?? "", heading: "", rev, watching });
     }
     if (method === "GET" && url.pathname === "/api/v1/inbox") {
       const key = auth();
